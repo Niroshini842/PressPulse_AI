@@ -1,0 +1,28 @@
+# PressPulse AI — Python Backend Dependencies
+# ============================================
+# Install with:  pip install -r requirements.txt
+#
+# All packages listed here are REQUIRED for the PressPulse AI backend to run.
+# No FashionAI/CLIP/torch dependencies are included.
+
+# --- Web framework ---
+fastapi>=0.110.0
+uvicorn[standard]>=0.29.0
+
+# --- Request body parsing (multipart/form-data file uploads) ---
+python-multipart>=0.0.9
+
+# --- Image processing (OCR pipeline + newspaper asset generation) ---
+Pillow>=10.0.0
+
+# --- OCR engine (Tesseract Python wrapper) ---
+pytesseract>=0.3.10
+
+# --- PDF inspection (text stream detection) ---
+pypdf>=4.0.0
+
+# --- Environment variable / .env file loading ---
+python-dotenv>=1.0.0
+
+# --- RSS Feed Parsing ---
+feedparser>=6.0.10

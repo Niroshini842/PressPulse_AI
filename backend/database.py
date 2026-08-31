@@ -1,11 +1,12 @@
 import sqlite3
 import os
 
-DB_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "app.db")
+from config import DB_PATH  # noqa: E402 — centralised, env-overridable
+
 
 def get_db_connection():
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30.0)
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -181,6 +182,56 @@ def init_db():
         details TEXT
     );
     """)
+
+    # 12. RSS Feed Items table (for deduplication and RSS source tracking)
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS rss_feed_items (
+        item_id TEXT PRIMARY KEY,
+        source_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        url TEXT UNIQUE NOT NULL,
+        content_hash TEXT UNIQUE NOT NULL,
+        publication TEXT NOT NULL,
+        published_at TEXT,
+        author TEXT,
+        summary_or_content TEXT,
+        document_id TEXT,
+        article_id TEXT,
+        ingested_at TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'PROCESSED',
+        FOREIGN KEY(document_id) REFERENCES documents(document_id),
+        FOREIGN KEY(article_id) REFERENCES articles(article_id)
+    );
+    """)
+
+    # 13. RSS Harvest Logs table (for tracking background and manual RSS runs)
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS rss_harvest_logs (
+        log_id TEXT PRIMARY KEY,
+        timestamp TEXT NOT NULL,
+        sources_checked INTEGER NOT NULL DEFAULT 0,
+        new_articles_count INTEGER NOT NULL DEFAULT 0,
+        duplicates_skipped INTEGER NOT NULL DEFAULT 0,
+        failed_sources_count INTEGER NOT NULL DEFAULT 0,
+        details TEXT
+    );
+    """)
+
+    # Non-destructive column additions to existing tables if missing
+    try:
+        cursor.execute("ALTER TABLE sources ADD COLUMN feed_url TEXT;")
+    except sqlite3.OperationalError:
+        pass  # Column already exists
+
+    try:
+        cursor.execute("ALTER TABLE documents ADD COLUMN source_url TEXT;")
+    except sqlite3.OperationalError:
+        pass
+
+    try:
+        cursor.execute("ALTER TABLE articles ADD COLUMN source_url TEXT;")
+    except sqlite3.OperationalError:
+        pass
 
     conn.commit()
     conn.close()

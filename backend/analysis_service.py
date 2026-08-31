@@ -1,8 +1,11 @@
 import re
 from datetime import datetime
 
+from config import MONITORED_BRAND as _MONITORED_BRAND
+
+
 class AnalysisService:
-    MONITORED_BRAND = "PayU"
+    MONITORED_BRAND = _MONITORED_BRAND
 
     @staticmethod
     def analyze_article(translated_text: str, original_text: str, publication: str, language: str) -> dict:

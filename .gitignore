@@ -1,0 +1,95 @@
+# =============================================================================
+# PressPulse AI — Root .gitignore
+# =============================================================================
+# This file covers the entire monorepo (backend/ + frontend/ + data/ + scripts/).
+# frontend/ has its own partial .gitignore which is also respected.
+# =============================================================================
+
+# -----------------------------------------------------------------------
+# Secrets & Environment Variables
+# -----------------------------------------------------------------------
+.env
+.env.*
+!.env.example        # Keep the template committed
+# Next.js uses .env.local, .env.development.local, etc.
+*.local
+
+# -----------------------------------------------------------------------
+# Python
+# -----------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyc
+*.pyo
+*.pyd
+
+# Virtual environments
+venv/
+.venv/
+env/
+.env/
+ENV/
+
+# Distribution / packaging
+*.egg-info/
+dist/
+build/
+*.egg
+.eggs/
+
+# Test / coverage
+.pytest_cache/
+.coverage
+htmlcov/
+*.xml
+
+# -----------------------------------------------------------------------
+# Node.js / Next.js
+# -----------------------------------------------------------------------
+node_modules/
+.next/
+out/
+.vercel/
+
+# Build artifacts
+*.tsbuildinfo
+next-env.d.ts
+
+# v0 sandbox internal files (leftover from scaffolding)
+__v0_runtime_loader.js
+__v0_devtools.tsx
+__v0_jsx-dev-runtime.ts
+.snowflake/
+.v0-trash/
+
+# -----------------------------------------------------------------------
+# Runtime uploads (transient, never committed)
+# -----------------------------------------------------------------------
+backend/uploads/
+
+# -----------------------------------------------------------------------
+# Logs
+# -----------------------------------------------------------------------
+*.log
+logs/
+
+# -----------------------------------------------------------------------
+# OS / IDE
+# -----------------------------------------------------------------------
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.idea/
+.vscode/
+*.suo
+*.user
+
+# -----------------------------------------------------------------------
+# Database
+# NOTE: data/app.db is intentionally NOT gitignored at this stage.
+#       The current MVP demo depends on its pre-seeded state.
+#       When a proper seed/migration script ships in a future phase,
+#       add: data/app.db
+# -----------------------------------------------------------------------

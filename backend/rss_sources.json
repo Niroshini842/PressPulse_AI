@@ -1,0 +1,26 @@
+[
+  {
+    "source_id": "SRC-RSS-TH-01",
+    "publication": "The Hindu",
+    "language": "English",
+    "edition": "National RSS",
+    "feed_url": "https://www.thehindu.com/news/national/feeder/default.rss",
+    "enabled": true
+  },
+  {
+    "source_id": "SRC-RSS-TOI-01",
+    "publication": "Times of India",
+    "language": "English",
+    "edition": "Top Stories RSS",
+    "feed_url": "https://timesofindia.indiatimes.com/rssfeedstopstories.cms",
+    "enabled": true
+  },
+  {
+    "source_id": "SRC-RSS-NDTV-01",
+    "publication": "NDTV",
+    "language": "English",
+    "edition": "India News RSS",
+    "feed_url": "https://feeds.feedburner.com/ndtvnews-top-stories",
+    "enabled": true
+  }
+]

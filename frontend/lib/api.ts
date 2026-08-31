@@ -1,4 +1,14 @@
-const API_BASE = "http://localhost:8000/api";
+function getApiBase(): string {
+  const envUrl = process.env.NEXT_PUBLIC_API_BASE_URL?.trim();
+  if (!envUrl) {
+    return "http://localhost:8000/api";
+  }
+  const cleanUrl = envUrl.replace(/\/+$/, "");
+  return cleanUrl.endsWith("/api") ? cleanUrl : `${cleanUrl}/api`;
+}
+
+const API_BASE = getApiBase();
+
 
 export async function resetDemo() {
   const res = await fetch(`${API_BASE}/demo/reset`, { method: "POST" });
@@ -89,5 +99,19 @@ export async function processEmail(emailId: string) {
 export async function fetchProcessingJobs() {
   const res = await fetch(`${API_BASE}/processing/jobs`);
   if (!res.ok) throw new Error("Failed to fetch processing jobs");
+  return res.json();
+}
+
+export async function triggerRssHarvest() {
+  const res = await fetch(`${API_BASE}/ingestion/rss/trigger`, {
+    method: "POST",
+  });
+  if (!res.ok) throw new Error("Failed to trigger RSS harvest");
+  return res.json();
+}
+
+export async function fetchRssStatus() {
+  const res = await fetch(`${API_BASE}/ingestion/rss/status`);
+  if (!res.ok) throw new Error("Failed to fetch RSS status");
   return res.json();
 }

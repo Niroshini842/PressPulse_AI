@@ -1,20 +1,34 @@
+import asyncio
 import os
 import shutil
 import uuid
+import logging
 from typing import Optional
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from config import DATA_DIR, APP_NAME, APP_DESCRIPTION, APP_VERSION, LOG_LEVEL, MONITORED_BRAND, RSS_POLLING_ENABLED, RSS_POLL_INTERVAL_SECONDS
 from database import get_db_connection
 from pipeline import ProcessingPipeline
 from seed_data import seed_database
+from rss_service import RSSIngestionService
+
+# ---------------------------------------------------------------------------
+# Structured logging
+# ---------------------------------------------------------------------------
+logging.basicConfig(
+    level=getattr(logging, LOG_LEVEL, logging.INFO),
+    format="%(asctime)s [%(levelname)s] %(name)s — %(message)s",
+    datefmt="%Y-%m-%dT%H:%M:%S",
+)
+logger = logging.getLogger("presspulse")
 
 app = FastAPI(
-    title="Print & Regional Media Automation API",
-    description="Backend API for ePaper Ingestion, Regional OCR, Translation, Brand Analysis, Alerting, and Full Evidence Traceability.",
-    version="1.0.0"
+    title=f"Print & Regional Media Automation API",
+    description=APP_DESCRIPTION,
+    version=APP_VERSION,
 )
 
 # Enable CORS for React frontend
@@ -27,7 +41,6 @@ app.add_middleware(
 )
 
 # Mount data folder to serve original page images, PDFs, clippings, and evidence
-DATA_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "data"))
 os.makedirs(DATA_DIR, exist_ok=True)
 app.mount("/data", StaticFiles(directory=DATA_DIR), name="data")
 
@@ -36,10 +49,80 @@ class AlertStatusUpdate(BaseModel):
     status: str  # New, Acknowledged, Resolved
 
 
+# ---------------------------------------------------------------------------
+# Health check endpoint
+# ---------------------------------------------------------------------------
+@app.get("/health", tags=["System"])
+def health_check():
+    """
+    Lightweight liveness/readiness probe.
+    Returns 200 OK with service metadata when the server is running normally.
+    Suitable for load balancers, CI checks, and frontend connectivity verification.
+    """
+    return {
+        "status": "ok",
+        "service": APP_NAME,
+        "version": APP_VERSION,
+        "monitored_brand": MONITORED_BRAND,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Background RSS Polling Task
+# ---------------------------------------------------------------------------
+async def _bg_rss_polling_loop():
+    logger.info(f"Background RSS polling enabled (Interval: {RSS_POLL_INTERVAL_SECONDS}s)")
+    while True:
+        try:
+            await asyncio.sleep(RSS_POLL_INTERVAL_SECONDS)
+            logger.info("Executing background RSS harvest cycle...")
+            loop = asyncio.get_event_loop()
+            await loop.run_in_executor(None, RSSIngestionService.harvest_feeds)
+        except asyncio.CancelledError:
+            logger.info("Background RSS polling loop stopped.")
+            break
+        except Exception as e:
+            logger.error(f"Error in background RSS polling loop: {e}")
+
+@app.on_event("startup")
+async def startup_event():
+    if RSS_POLLING_ENABLED:
+        asyncio.create_task(_bg_rss_polling_loop())
+
+
+# ---------------------------------------------------------------------------
+# RSS Ingestion Endpoints
+# ---------------------------------------------------------------------------
+@app.post("/api/ingestion/rss/trigger", tags=["RSS Ingestion"])
+def trigger_rss_harvest():
+    """
+    Manually triggers one real-time digital news RSS ingestion cycle.
+    Fetches configured feeds, deduplicates, and runs new articles through the 7-stage PressPulse pipeline.
+    """
+    logger.info("Manual RSS harvest triggered via REST API endpoint")
+    result = RSSIngestionService.harvest_feeds()
+    return {
+        "message": "RSS ingestion cycle completed successfully",
+        "result": result
+    }
+
+@app.get("/api/ingestion/rss/status", tags=["RSS Ingestion"])
+def get_rss_ingestion_status():
+    """Returns status metrics for the real-time digital RSS ingestion subsystem."""
+    return RSSIngestionService.get_ingestion_status()
+
+@app.get("/api/ingestion/rss/sources", tags=["RSS Ingestion"])
+def get_rss_sources():
+    """Returns list of configured digital news RSS feed sources."""
+    return RSSIngestionService.load_configured_sources()
+
+
 @app.post("/api/demo/reset")
 def reset_demo():
     """Resets database state back to baseline demo state (Email Clipping = READY)."""
+    logger.info("Demo reset triggered — re-seeding database")
     seed_database()
+    logger.info("Demo reset complete")
     return {"message": "Demo reset complete. Email clippings set to READY FOR PROCESSING."}
 
 
