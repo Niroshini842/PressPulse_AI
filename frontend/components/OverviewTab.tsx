@@ -1,29 +1,95 @@
 "use client";
 
 import React, { useState } from "react";
-import { 
-  Newspaper, 
-  FileText, 
-  Languages, 
-  AlertTriangle, 
-  ShieldAlert, 
+import {
+  Newspaper,
+  FileText,
+  Languages,
+  AlertTriangle,
+  ShieldAlert,
   ArrowRight,
   Filter,
   CheckCircle2,
   ExternalLink,
   Sparkles,
-  ChevronRight
+  ChevronRight,
+  Rss,
+  RefreshCw,
+  RotateCw,
+  Radio
 } from "lucide-react";
+import { triggerRssHarvest, fetchLiveFeedItems } from "@/lib/api";
 
 interface OverviewTabProps {
   summary: any;
+  rssStatus?: any;
   onSelectEvidence: (articleOrAlertId: string) => void;
   onNavigateTab: (tab: string) => void;
+  onRefreshData?: () => void;
+  onRefreshRss?: () => void;
+  realtimeConnected?: boolean;
 }
 
-export function OverviewTab({ summary, onSelectEvidence, onNavigateTab }: OverviewTabProps) {
+export function OverviewTab({
+  summary,
+  rssStatus,
+  onSelectEvidence,
+  onNavigateTab,
+  onRefreshData,
+  onRefreshRss,
+  realtimeConnected = false
+}: OverviewTabProps) {
   const [selectedLanguage, setSelectedLanguage] = useState<string>("all");
   const [selectedRisk, setSelectedRisk] = useState<string>("all");
+
+  const [isHarvestingRss, setIsHarvestingRss] = useState<boolean>(false);
+  const [rssHarvestMessage, setRssHarvestMessage] = useState<string | null>(null);
+  const [rssHarvestStatus, setRssHarvestStatus] = useState<"loading" | "success" | "error" | null>(null);
+  const [liveFeedItems, setLiveFeedItems] = useState<any[]>([]);
+
+  React.useEffect(() => {
+    const loadLiveFeed = async () => {
+      try {
+        const items = await fetchLiveFeedItems(15);
+        setLiveFeedItems(items);
+      } catch (e) {}
+    };
+    loadLiveFeed();
+    const interval = setInterval(loadLiveFeed, 10000);
+    return () => clearInterval(interval);
+  }, []);
+
+
+  const handleRssHarvestTrigger = async () => {
+    if (isHarvestingRss) return;
+    setIsHarvestingRss(true);
+    setRssHarvestMessage("Fetching and processing real-time digital RSS feeds...");
+    setRssHarvestStatus("loading");
+
+    try {
+      const res = await triggerRssHarvest();
+      const result = res.result || {};
+      const newArticles = result.new_articles_count ?? 0;
+      const dups = result.duplicates_skipped ?? 0;
+      const failed = result.failed_sources_count ?? 0;
+
+      let msg = `RSS harvest complete! ${newArticles} new article(s) ingested, ${dups} duplicate(s) skipped.`;
+      if (failed > 0) {
+        msg += ` (${failed} source feed(s) failed/unavailable)`;
+      }
+
+      setRssHarvestMessage(msg);
+      setRssHarvestStatus("success");
+
+      if (onRefreshRss) onRefreshRss();
+      if (onRefreshData) onRefreshData();
+    } catch (err: any) {
+      setRssHarvestMessage("Unable to complete RSS harvest. Please try again.");
+      setRssHarvestStatus("error");
+    } finally {
+      setIsHarvestingRss(false);
+    }
+  };
 
   const kpis = summary?.kpis || {
     sources_monitored: 5,
@@ -52,7 +118,7 @@ export function OverviewTab({ summary, onSelectEvidence, onNavigateTab }: Overvi
   ];
 
   const alerts = summary?.recent_alerts || [];
-  
+
   // Find top priority high-risk alert for prominent highlight card
   const priorityAlert = alerts.find((a: any) => a.risk === "High") || alerts[0];
 
@@ -64,7 +130,41 @@ export function OverviewTab({ summary, onSelectEvidence, onNavigateTab }: Overvi
 
   return (
     <div className="space-y-6">
-      
+
+      {/* REAL-TIME BREAKING NEWS TICKER */}
+      <div className="bg-slate-900 border border-blue-500/30 rounded-xl p-2.5 flex items-center gap-3 overflow-hidden shadow-lg">
+        <div className="flex items-center gap-1.5 shrink-0 bg-blue-600/20 text-blue-400 border border-blue-500/30 px-3 py-1 rounded-lg text-xs font-mono font-bold uppercase tracking-wider">
+          <span className="w-2 h-2 rounded-full bg-blue-400 animate-ping"></span>
+          BREAKING STREAM
+        </div>
+        <div className="flex-1 overflow-hidden relative">
+          <div className="flex items-center gap-6 whitespace-nowrap text-xs font-medium text-slate-300 animate-marquee">
+            {liveFeedItems.length > 0 ? (
+              liveFeedItems.map((item, idx) => (
+                <button
+                  key={idx}
+                  onClick={() => item.article_id && onSelectEvidence(item.article_id)}
+                  className="inline-flex items-center gap-2 hover:text-blue-400 transition"
+                >
+                  <span className="font-bold text-slate-400">[{item.publication}]</span>
+                  <span>{item.title}</span>
+                  {item.risk_level && (
+                    <span className={`px-1.5 py-0.2 rounded text-[10px] font-bold ${
+                      item.risk_level === "High" ? "bg-red-500/20 text-red-400 border border-red-500/30" : "bg-blue-500/20 text-blue-300"
+                    }`}>
+                      {item.risk_level}
+                    </span>
+                  )}
+                  <span className="text-slate-600 ml-4">•</span>
+                </button>
+              ))
+            ) : (
+              <span className="text-slate-500 italic">Listening for live real-time media ingestion events...</span>
+            )}
+          </div>
+        </div>
+      </div>
+
       {/* Top Hero Banner */}
       <div className="bg-slate-900 p-6 rounded-2xl border border-slate-800 shadow-xl flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
         <div>
@@ -80,7 +180,7 @@ export function OverviewTab({ summary, onSelectEvidence, onNavigateTab }: Overvi
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          <button 
+          <button
             onClick={() => onNavigateTab("sources")}
             className="px-4 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold transition shadow-md shadow-blue-600/20 flex items-center gap-2 uppercase tracking-wide"
           >
@@ -104,6 +204,101 @@ export function OverviewTab({ summary, onSelectEvidence, onNavigateTab }: Overvi
             </div>
           );
         })}
+      </div>
+
+      {/* REAL-TIME DIGITAL NEWS INGESTION Card */}
+      <div className="bg-slate-900 rounded-2xl border border-slate-800 p-5 shadow-lg space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800/80 pb-3">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400">
+              <Rss className="w-4 h-4" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-bold uppercase tracking-wider text-white">REAL-TIME DIGITAL NEWS INGESTION</h2>
+                <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center gap-1">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+                  {realtimeConnected ? "LIVE STREAM ACTIVE" : "POLLING FALLBACK"}
+                </span>
+              </div>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Continuous background RSS ingestion, deduplication &amp; 7-stage AI intelligence processing
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 self-start sm:self-auto">
+            <button
+              onClick={handleRssHarvestTrigger}
+              disabled={isHarvestingRss}
+              className="px-4 py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition shadow-md shadow-blue-600/20 flex items-center gap-2 uppercase tracking-wide"
+            >
+              {isHarvestingRss ? (
+                <>
+                  <RotateCw className="w-3.5 h-3.5 animate-spin" />
+                  HARVESTING...
+                </>
+              ) : (
+                <>
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  HARVEST NOW
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* Harvest Result / Error Banner */}
+        {rssHarvestMessage && (
+          <div className={`p-3.5 rounded-xl border text-xs font-medium flex items-center justify-between ${
+            rssHarvestStatus === "error"
+              ? "bg-red-950/70 border-red-800 text-red-300"
+              : "bg-emerald-950/70 border-emerald-800 text-emerald-300"
+          }`}>
+            <div className="flex items-center gap-2">
+              {rssHarvestStatus === "error" ? (
+                <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              )}
+              <span>{rssHarvestMessage}</span>
+            </div>
+            <button onClick={() => setRssHarvestMessage(null)} className="text-slate-400 hover:text-white font-bold">
+              &times;
+            </button>
+          </div>
+        )}
+
+        {/* RSS Metrics Grid */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+          <div className="bg-slate-950 p-3 rounded-xl border border-slate-800/80">
+            <div className="text-[10px] font-mono text-slate-400 uppercase tracking-wider">CONFIGURED FEEDS</div>
+            <div className="text-lg font-bold text-white mt-1">{rssStatus?.active_rss_sources ?? 3} Active Feeds</div>
+            <div className="text-[10px] text-slate-500 mt-0.5">The Hindu, TOI, NDTV</div>
+          </div>
+
+          <div className="bg-slate-950 p-3 rounded-xl border border-slate-800/80">
+            <div className="text-[10px] font-mono text-slate-400 uppercase tracking-wider">TOTAL RSS ARTICLES</div>
+            <div className="text-lg font-bold text-blue-400 mt-1">{rssStatus?.total_rss_articles ?? 0} Processed</div>
+            <div className="text-[10px] text-slate-500 mt-0.5">7-Stage Pipeline</div>
+          </div>
+
+          <div className="bg-slate-950 p-3 rounded-xl border border-slate-800/80">
+            <div className="text-[10px] font-mono text-slate-400 uppercase tracking-wider">DUPLICATES SKIPPED</div>
+            <div className="text-lg font-bold text-purple-400 mt-1">{rssStatus?.last_harvest_log?.duplicates_skipped ?? 0} Skipped</div>
+            <div className="text-[10px] text-slate-500 mt-0.5">SHA-256 Fingerprinted</div>
+          </div>
+
+          <div className="bg-slate-950 p-3 rounded-xl border border-slate-800/80">
+            <div className="text-[10px] font-mono text-slate-400 uppercase tracking-wider">LAST HARVEST TIME</div>
+            <div className="text-xs font-mono font-semibold text-slate-200 mt-1.5 truncate">
+              {rssStatus?.last_harvest_log?.timestamp ? new Date(rssStatus.last_harvest_log.timestamp).toLocaleTimeString() : "Just now"}
+            </div>
+            <div className="text-[10px] text-slate-500 mt-0.5">
+              {rssStatus?.last_harvest_log?.failed_sources_count ? `${rssStatus.last_harvest_log.failed_sources_count} Failed` : "All Feeds Healthy"}
+            </div>
+          </div>
+        </div>
       </div>
 
       {/* UNIFIED AI PROCESSING PIPELINE Card */}
@@ -137,10 +332,10 @@ export function OverviewTab({ summary, onSelectEvidence, onNavigateTab }: Overvi
 
       {/* Priority Alert & Recent Alerts Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        
+
         {/* Left 2 Cols: Priority Highlight & Recent Alerts */}
         <div className="lg:col-span-2 space-y-5">
-          
+
           {/* PROMINENT PRIORITY ALERT BANNER */}
           {priorityAlert && (
             <div className="bg-gradient-to-r from-red-950/70 via-slate-900 to-slate-900 border-2 border-red-500/40 rounded-2xl p-5 shadow-xl space-y-3">
@@ -191,7 +386,7 @@ export function OverviewTab({ summary, onSelectEvidence, onNavigateTab }: Overvi
               {/* Filters */}
               <div className="flex items-center gap-2 bg-slate-950 p-1 rounded-lg border border-slate-800 text-xs">
                 <Filter className="w-3.5 h-3.5 text-slate-400 ml-1.5" />
-                <select 
+                <select
                   value={selectedLanguage}
                   onChange={(e) => setSelectedLanguage(e.target.value)}
                   className="bg-transparent text-slate-300 focus:outline-none py-1 pr-2 font-medium"
@@ -203,7 +398,7 @@ export function OverviewTab({ summary, onSelectEvidence, onNavigateTab }: Overvi
                   <option value="English">English</option>
                 </select>
 
-                <select 
+                <select
                   value={selectedRisk}
                   onChange={(e) => setSelectedRisk(e.target.value)}
                   className="bg-transparent text-slate-300 focus:outline-none py-1 pr-2 border-l border-slate-800 font-medium"
@@ -222,15 +417,15 @@ export function OverviewTab({ summary, onSelectEvidence, onNavigateTab }: Overvi
                 <div className="p-6 text-center text-slate-500 text-xs">No alerts match the selected filter criteria.</div>
               ) : (
                 filteredAlerts.map((alert: any) => (
-                  <div 
-                    key={alert.alert_id} 
+                  <div
+                    key={alert.alert_id}
                     className="p-3.5 bg-slate-950 rounded-xl border border-slate-800 hover:border-slate-700 transition flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3"
                   >
                     <div className="space-y-1">
                       <div className="flex items-center gap-2">
                         <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                          alert.risk === 'High' 
-                            ? 'bg-red-500/20 text-red-400 border border-red-500/30' 
+                          alert.risk === 'High'
+                            ? 'bg-red-500/20 text-red-400 border border-red-500/30'
                             : alert.risk === 'Medium'
                             ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
                             : 'bg-blue-500/20 text-blue-400 border border-blue-500/30'
@@ -272,7 +467,7 @@ export function OverviewTab({ summary, onSelectEvidence, onNavigateTab }: Overvi
 
         {/* Right 1 Col: Regional Coverage & Impact Stats */}
         <div className="space-y-5">
-          
+
           <div className="bg-slate-900 rounded-2xl border border-slate-800 p-5 shadow-lg space-y-4">
             <div>
               <h3 className="text-sm font-bold uppercase tracking-wider text-white">Regional Coverage</h3>
@@ -296,24 +491,6 @@ export function OverviewTab({ summary, onSelectEvidence, onNavigateTab }: Overvi
                   </div>
                 </div>
               ))}
-            </div>
-          </div>
-
-          <div className="p-5 rounded-2xl bg-slate-900 border border-slate-800 shadow-lg space-y-3">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300">Hackathon Target Metrics</h3>
-            <div className="space-y-2 text-xs">
-              <div className="flex justify-between pb-1.5 border-b border-slate-800">
-                <span className="text-slate-400">Processing Time:</span>
-                <span className="text-emerald-400 font-mono font-bold">&lt; 30 minutes (Achieved: &lt;3m)</span>
-              </div>
-              <div className="flex justify-between pb-1.5 border-b border-slate-800">
-                <span className="text-slate-400">Time to Alert:</span>
-                <span className="text-emerald-400 font-mono font-bold">24h → &lt; 30m (Achieved)</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400">Traceability Audit:</span>
-                <span className="text-blue-400 font-mono font-bold">100% End-to-End Chain</span>
-              </div>
             </div>
           </div>
 

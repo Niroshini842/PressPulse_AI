@@ -3,6 +3,7 @@ import json
 import logging
 import hashlib
 import uuid
+import asyncio
 from datetime import datetime
 import urllib.request
 import feedparser
@@ -11,6 +12,29 @@ from pipeline import ProcessingPipeline
 from config import RSS_CONFIG_FILE
 
 logger = logging.getLogger("presspulse.rss")
+
+# SSE Subscriber Queues
+_sse_subscribers = set()
+
+def register_sse_subscriber(queue: asyncio.Queue):
+    _sse_subscribers.add(queue)
+
+def unregister_sse_subscriber(queue: asyncio.Queue):
+    _sse_subscribers.discard(queue)
+
+def broadcast_sse_event(event_type: str, data: dict):
+    """Broadcasting events to all active SSE streaming clients."""
+    payload = {
+        "event": event_type,
+        "data": data,
+        "timestamp": datetime.now().isoformat()
+    }
+    for queue in list(_sse_subscribers):
+        try:
+            queue.put_nowait(payload)
+        except Exception:
+            pass
+
 
 class RSSIngestionService:
     @staticmethod
@@ -27,10 +51,15 @@ class RSSIngestionService:
             logger.error(f"Error reading RSS config file {RSS_CONFIG_FILE}: {e}")
             return []
 
-        # Sync sources into database sources table if missing
+        # Sync sources into database sources table
         conn = get_db_connection()
         cursor = conn.cursor()
         try:
+            # Explicitly delete retired RSS sources from DB
+            retired_ids = ['SRC-RSS-FE-01', 'SRC-RSS-BBC-HIN', 'SRC-RSS-BBC-TEL', 'SRC-RSS-BBC-TAM', 'SRC-RSS-DEMO-01']
+            placeholders = ",".join(["?"] * len(retired_ids))
+            cursor.execute(f"DELETE FROM sources WHERE source_id IN ({placeholders})", retired_ids)
+
             for src in sources:
                 source_id = src.get("source_id")
                 publication = src.get("publication")
@@ -47,8 +76,8 @@ class RSSIngestionService:
                     """, (source_id, publication, language, edition, "Digital RSS", enabled, 0, feed_url, "Active"))
                 else:
                     cursor.execute("""
-                        UPDATE sources SET feed_url = ?, enabled = ? WHERE source_id = ?
-                    """, (feed_url, enabled, source_id))
+                        UPDATE sources SET feed_url = ?, enabled = ?, language = ?, edition = ?, status = 'Active' WHERE source_id = ?
+                    """, (feed_url, enabled, language, edition, source_id))
 
             conn.commit()
 
@@ -61,6 +90,38 @@ class RSSIngestionService:
             return [dict(s) for s in db_sources]
         finally:
             conn.close()
+
+    @staticmethod
+    def add_custom_source(publication: str, language: str, edition: str, feed_url: str) -> dict:
+        """Dynamically adds a custom live RSS news feed source to config and database."""
+        source_id = f"SRC-RSS-CUST-{uuid.uuid4().hex[:6].upper()}"
+        new_source = {
+            "source_id": source_id,
+            "publication": publication.strip(),
+            "language": language.strip() or "English",
+            "edition": edition.strip() or "Custom Digital RSS",
+            "feed_url": feed_url.strip(),
+            "enabled": True
+        }
+
+        sources = []
+        if os.path.exists(RSS_CONFIG_FILE):
+            try:
+                with open(RSS_CONFIG_FILE, "r", encoding="utf-8") as f:
+                    sources = json.load(f)
+            except Exception:
+                sources = []
+
+        sources.append(new_source)
+        with open(RSS_CONFIG_FILE, "w", encoding="utf-8") as f:
+            json.dump(sources, f, indent=2, ensure_ascii=False)
+
+        # Sync with database
+        RSSIngestionService.load_configured_sources()
+
+        broadcast_sse_event("source_added", new_source)
+        logger.info(f"Added custom live RSS source: {publication} ({feed_url})")
+        return new_source
 
     @staticmethod
     def compute_content_hash(publication: str, title: str) -> str:
@@ -106,6 +167,8 @@ class RSSIngestionService:
         duplicates_skipped = 0
         failed_sources_count = 0
         run_details = []
+
+        broadcast_sse_event("harvest_start", {"sources_count": len(sources), "timestamp": now_str})
 
         for src in sources:
             source_id = src["source_id"]
@@ -197,6 +260,17 @@ class RSSIngestionService:
                     new_articles_count += 1
                     src_new += 1
 
+                    # Broadcast new article event live to UI
+                    broadcast_sse_event("new_article", {
+                        "title": title,
+                        "publication": publication,
+                        "article_id": res["article_id"],
+                        "document_id": res["document_id"],
+                        "language": res.get("language", "English"),
+                        "analysis": res.get("analysis", {}),
+                        "alert": res.get("alert")
+                    })
+
                 # Update source last_harvest timestamp
                 cursor.execute("UPDATE sources SET last_harvest = ? WHERE source_id = ?", (now_str, source_id))
                 conn.commit()
@@ -226,9 +300,7 @@ class RSSIngestionService:
         finally:
             conn.close()
 
-        logger.info(f"RSS harvest complete. Sources checked: {sources_checked}, New: {new_articles_count}, Duplicates skipped: {duplicates_skipped}, Failed: {failed_sources_count}")
-
-        return {
+        harvest_result = {
             "timestamp": now_str,
             "sources_checked": sources_checked,
             "new_articles_count": new_articles_count,
@@ -236,6 +308,11 @@ class RSSIngestionService:
             "failed_sources_count": failed_sources_count,
             "details": run_details
         }
+
+        broadcast_sse_event("harvest_complete", harvest_result)
+        logger.info(f"RSS harvest complete. Sources checked: {sources_checked}, New: {new_articles_count}, Duplicates skipped: {duplicates_skipped}, Failed: {failed_sources_count}")
+
+        return harvest_result
 
     @staticmethod
     def get_ingestion_status() -> dict:
@@ -274,5 +351,28 @@ class RSSIngestionService:
                 "last_harvest_log": last_log_dict,
                 "recent_harvest_history": [dict(l) for l in recent_logs]
             }
+        finally:
+            conn.close()
+
+    @staticmethod
+    def get_live_feed_items(limit: int = 20) -> list:
+        """Returns latest live harvested RSS feed articles with sentiment, risk & alerts."""
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        try:
+            items = cursor.execute("""
+                SELECT item.item_id, item.title, item.publication, item.url, item.ingested_at,
+                       art.article_id, art.language, art.translated_text,
+                       anl.monitored_brand, anl.sentiment, anl.risk_level, anl.risk_score, anl.summary,
+                       alt.alert_id, alt.risk as alert_risk
+                FROM rss_feed_items item
+                LEFT JOIN articles art ON item.article_id = art.article_id
+                LEFT JOIN analyses anl ON art.article_id = anl.article_id
+                LEFT JOIN alerts alt ON art.article_id = alt.article_id
+                ORDER BY item.ingested_at DESC
+                LIMIT ?
+            """, (limit,)).fetchall()
+
+            return [dict(row) for row in items]
         finally:
             conn.close()

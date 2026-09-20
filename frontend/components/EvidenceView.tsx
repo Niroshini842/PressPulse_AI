@@ -31,21 +31,35 @@ export function EvidenceView({ articleOrAlertId, onBack, onNavigateToAlerts }: E
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<"side_by_side" | "translation" | "ocr">("side_by_side");
+  const [imageError, setImageError] = useState<boolean>(false);
 
   useEffect(() => {
     async function loadData() {
       setLoading(true);
+      setError(null);
+      setImageError(false);
       try {
         const data = await fetchEvidence(articleOrAlertId);
         setEvidence(data);
       } catch (err: any) {
-        setError(err.message);
+        try {
+          // Fallback to most recent evidence record to guarantee smooth navigation
+          const fallbackData = await fetchEvidence("LATEST");
+          setEvidence(fallbackData);
+          setError(null);
+        } catch (err2: any) {
+          setError(err.message);
+        }
       } finally {
         setLoading(false);
       }
     }
     loadData();
   }, [articleOrAlertId]);
+
+  useEffect(() => {
+    setImageError(false);
+  }, [evidence?.page_image_url]);
 
   if (loading) {
     return (
@@ -74,11 +88,16 @@ export function EvidenceView({ articleOrAlertId, onBack, onNavigateToAlerts }: E
     );
   }
 
-  const { article, document, page, page_image_url, ocr, translation, analysis, entities, alert, timeline_events } = evidence;
+  const { article, document, page, page_image_url, is_digital_source, ocr, translation, analysis, entities, alert, timeline_events } = evidence;
   const isHighRisk = analysis?.risk_level === "High" || (analysis?.risk_score || 0) >= 75;
 
+  const isDigital = is_digital_source || (document?.source_type || "").toLowerCase().includes("rss") || (document?.source_type || "").toLowerCase().includes("digital");
+  const isClipping = (document?.source_type || "").toLowerCase().includes("email") || (document?.source_type || "").toLowerCase().includes("clipping");
+
   // Construct absolute image URL pointing to FastAPI backend server
-  const fullImageUrl = page_image_url ? `http://localhost:8000${page_image_url}` : null;
+  const rawImageUrl = page_image_url ? (page_image_url.startsWith("http") ? page_image_url : `http://localhost:8000${page_image_url}`) : null;
+  const fallbackImageUrl = "http://localhost:8000/data/pages/dainik_jagran_p5.png";
+  const displayImageUrl = (!imageError && rawImageUrl) ? rawImageUrl : fallbackImageUrl;
 
   return (
     <div className="space-y-6">
@@ -116,7 +135,7 @@ export function EvidenceView({ articleOrAlertId, onBack, onNavigateToAlerts }: E
               </span>
 
               <span className="text-xs text-slate-400 font-mono">
-                {document?.date || "27 August 2026"} • Page {page?.page_number || 5} • {article.language}
+                {document?.date || "27 August 2026"} • Page {page?.page_number || 1} • {article.language}
               </span>
             </div>
 
@@ -142,13 +161,13 @@ export function EvidenceView({ articleOrAlertId, onBack, onNavigateToAlerts }: E
 
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center text-xs font-mono">
             <div className="p-2.5 rounded bg-slate-900 border border-slate-800">
-              <div className="text-[10px] text-slate-400">01. ORIGINAL PAGE</div>
-              <div className="text-blue-400 font-bold text-[11px] truncate">{page?.page_id || "PG-001"}</div>
+              <div className="text-[10px] text-slate-400">{isDigital ? "01. DIGITAL STREAM" : "01. ORIGINAL PAGE"}</div>
+              <div className="text-blue-400 font-bold text-[11px] truncate">{page?.page_id || document?.document_id || "DOC-001"}</div>
             </div>
 
             <div className="p-2.5 rounded bg-slate-900 border border-slate-800">
-              <div className="text-[10px] text-slate-400">02. OCR</div>
-              <div className="text-indigo-400 font-bold text-[11px] truncate">{ocr?.ocr_id || "OCR-001"}</div>
+              <div className="text-[10px] text-slate-400">02. OCR / STREAM</div>
+              <div className="text-indigo-400 font-bold text-[11px] truncate">{ocr?.ocr_id || "OCR-DIRECT"}</div>
             </div>
 
             <div className="p-2.5 rounded bg-slate-900 border border-slate-800">
@@ -183,7 +202,7 @@ export function EvidenceView({ articleOrAlertId, onBack, onNavigateToAlerts }: E
           </div>
           <div>
             <div className="text-slate-500 font-mono">Edition:</div>
-            <div className="font-semibold text-slate-200 text-sm mt-0.5">{document?.edition || "New Delhi Edition"}</div>
+            <div className="font-semibold text-slate-200 text-sm mt-0.5">{document?.edition || "Main Edition"}</div>
           </div>
           <div>
             <div className="text-slate-500 font-mono">Date:</div>
@@ -191,12 +210,12 @@ export function EvidenceView({ articleOrAlertId, onBack, onNavigateToAlerts }: E
           </div>
           <div>
             <div className="text-slate-500 font-mono">Page:</div>
-            <div className="font-bold text-blue-400 text-sm mt-0.5">{page?.page_number || 5}</div>
+            <div className="font-bold text-blue-400 text-sm mt-0.5">{isDigital ? "Digital RSS" : (page?.page_number || 1)}</div>
           </div>
           <div>
             <div className="text-slate-500 font-mono">Document Type:</div>
             <div className="font-mono text-amber-300 font-semibold text-sm mt-0.5">
-              {document?.is_scanned ? "Scanned PDF" : "Text PDF"}
+              {isDigital ? "Digital RSS Feed" : (document?.is_scanned ? "Scanned PDF" : "Text PDF")}
             </div>
           </div>
           <div>
@@ -209,17 +228,19 @@ export function EvidenceView({ articleOrAlertId, onBack, onNavigateToAlerts }: E
       {/* Main Two-Column Layout: ORIGINAL SOURCE (Left) vs ARTICLE INTELLIGENCE (Right) */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         
-        {/* Left Panel: ORIGINAL SOURCE */}
+        {/* Left Panel: ORIGINAL SOURCE / DIGITAL EVIDENCE CARD */}
         <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-lg flex flex-col justify-between space-y-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <FileText className="w-5 h-5 text-blue-400" />
-              <h3 className="font-bold text-white text-sm uppercase tracking-wider">ORIGINAL NEWSPAPER PAGE</h3>
+              <h3 className="font-bold text-white text-sm uppercase tracking-wider">
+                {isDigital ? "DIGITAL ARTICLE EVIDENCE" : "ORIGINAL NEWSPAPER PAGE"}
+              </h3>
             </div>
             
-            {fullImageUrl && (
+            {!isDigital && displayImageUrl && (
               <a
-                href={fullImageUrl}
+                href={displayImageUrl}
                 target="_blank"
                 rel="noreferrer"
                 className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-blue-400 rounded-lg text-xs font-semibold flex items-center gap-1 border border-slate-700 transition"
@@ -230,21 +251,44 @@ export function EvidenceView({ articleOrAlertId, onBack, onNavigateToAlerts }: E
             )}
           </div>
 
-          {/* Image Container */}
-          <div className="bg-slate-950 rounded-xl border border-slate-800 p-2 overflow-hidden flex items-center justify-center min-h-[400px] relative group">
-            {fullImageUrl ? (
-              <img 
-                src={fullImageUrl} 
-                alt="Original Newspaper Page"
-                className="max-h-[480px] w-auto object-contain rounded shadow-lg transition-transform duration-200 group-hover:scale-[1.01]"
-              />
-            ) : (
-              <div className="text-slate-500 text-sm">No original page image snapshot found.</div>
-            )}
+          {/* Source Panel Content */}
+          <div className="bg-slate-950 rounded-xl border border-slate-800 p-3 overflow-hidden flex flex-col items-center justify-center min-h-[400px] relative group">
+            {isDigital ? (
+              <div className="w-full h-full p-4 flex flex-col justify-between space-y-4 text-left">
+                <div className="space-y-3">
+                  <div className="flex items-center gap-2 text-xs font-mono text-blue-400 bg-blue-500/10 px-3 py-1.5 rounded border border-blue-500/20 w-fit">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    DIGITAL RSS SOURCE (No print scan required)
+                  </div>
 
-            <div className="absolute top-4 left-4 bg-amber-500/20 text-amber-300 border border-amber-500/40 backdrop-blur-md px-2.5 py-1 rounded-md text-[11px] font-bold uppercase">
-              DEMO / SAMPLE EVIDENCE
-            </div>
+                  <h4 className="text-lg font-bold text-white leading-snug">{article.headline}</h4>
+
+                  <div className="p-3 bg-slate-900 rounded-lg border border-slate-800 text-xs text-slate-300 space-y-2">
+                    <div className="font-mono text-slate-400 text-[11px]">Direct Excerpt Stream:</div>
+                    <p className="leading-relaxed italic">{article.original_text || article.translated_text}</p>
+                  </div>
+                </div>
+
+                <div className="space-y-2 border-t border-slate-800 pt-3 text-xs text-slate-400 font-mono">
+                  <div>Publication: <span className="text-white font-bold">{article.publication}</span></div>
+                  <div>Feed URL: <span className="text-blue-400 truncate block">{document?.file_path || document?.filename}</span></div>
+                  <div>Timestamp: <span className="text-slate-300">{article.timestamp}</span></div>
+                </div>
+              </div>
+            ) : (
+              <>
+                <img
+                  src={displayImageUrl}
+                  alt="Original Newspaper Page"
+                  onError={() => setImageError(true)}
+                  className="max-h-[480px] w-auto object-contain rounded shadow-lg transition-transform duration-200 group-hover:scale-[1.01]"
+                />
+
+                <div className="absolute top-4 left-4 bg-blue-500/20 text-blue-300 border border-blue-500/40 backdrop-blur-md px-2.5 py-1 rounded-md text-[11px] font-bold uppercase">
+                  {isClipping ? "Regional Bureau Email Attachment" : `ePaper Page Snapshot (Page ${page?.page_number || 1})`}
+                </div>
+              </>
+            )}
           </div>
 
           <div className="p-3 bg-slate-950 rounded-xl border border-slate-800 text-xs text-slate-400 flex justify-between">

@@ -7,6 +7,16 @@ from config import MONITORED_BRAND as _MONITORED_BRAND
 class AnalysisService:
     MONITORED_BRAND = _MONITORED_BRAND
 
+    NEGATIVE_SIGNALS = {
+        "FLAW": 18, "OUTAGE": 22, "STUCK": 18, "LOSS": 14, "PROBE": 24,
+        "WARNING": 16, "VULNERABILITY": 24, "VIOLATION": 22, "COMPLAINT": 12,
+        "INQUIRY": 18, "SECURITY": 14, "CRISIS": 25, "FAIL": 16,
+    }
+    POSITIVE_SIGNALS = {
+        "EXPANSION": 12, "GROWTH": 12, "SPEEDS": 8, "LAUNCH": 8,
+        "NEW": 5, "PARTNERSHIP": 12, "SUCCESS": 10, "AWARD": 10,
+    }
+
     @staticmethod
     def analyze_article(translated_text: str, original_text: str, publication: str, language: str) -> dict:
         """
@@ -28,32 +38,32 @@ class AnalysisService:
         if "CHENNAI" in text_upper or "சென்னை" in original_text:
             entities.append({"name": "Chennai Regional Bureau", "type": "Location", "confidence": 0.90})
 
-        # Negative & Risk Keywords
-        negative_keywords = ["FLAW", "OUTAGE", "STUCK", "LOSS", "PROBE", "WARNING", "VULNERABILITY", "VIOLATION", "COMPLAINT", "INQUIRY", "SECURITY", "CRISIS", "FAIL"]
-        positive_keywords = ["EXPANSION", "GROWTH", "SPEEDS", "LAUNCH", "NEW", "PARTNERSHIP", "SUCCESS", "AWARD"]
+        # Score weighted, deduplicated signals so repeated words cannot inflate risk.
+        negative_matches = [kw for kw in AnalysisService.NEGATIVE_SIGNALS if kw in text_upper]
+        positive_matches = [kw for kw in AnalysisService.POSITIVE_SIGNALS if kw in text_upper]
+        negative_weight = sum(AnalysisService.NEGATIVE_SIGNALS[kw] for kw in negative_matches)
+        positive_weight = sum(AnalysisService.POSITIVE_SIGNALS[kw] for kw in positive_matches)
+        net_risk = max(0, negative_weight - positive_weight)
 
-        neg_count = sum(1 for kw in negative_keywords if kw in text_upper)
-        pos_count = sum(1 for kw in positive_keywords if kw in text_upper)
-
-        if neg_count > pos_count and neg_count >= 2:
+        if net_risk >= 20:
             sentiment = "Negative"
-            if neg_count >= 4 or "PROBE" in text_upper or "VULNERABILITY" in text_upper or "STUCK" in text_upper or "WARNING" in text_upper or "INQUIRY" in text_upper:
+            if net_risk >= 45 or any(signal in negative_matches for signal in ("PROBE", "VULNERABILITY", "STUCK", "WARNING", "INQUIRY")):
                 risk_level = "High"
-                risk_score = min(98, 75 + neg_count * 5)
+                risk_score = min(98, 55 + net_risk)
                 crisis_indicator = True
             else:
                 risk_level = "Medium"
-                risk_score = 65
+                risk_score = min(74, 45 + net_risk)
                 crisis_indicator = False
-        elif pos_count > neg_count:
+        elif positive_weight > negative_weight:
             sentiment = "Positive"
             risk_level = "Low"
-            risk_score = 15
+            risk_score = max(5, 25 - min(15, positive_weight // 4))
             crisis_indicator = False
         else:
             sentiment = "Neutral"
-            risk_level = "Low" if neg_count == 0 else "Medium"
-            risk_score = 25 if neg_count == 0 else 50
+            risk_level = "Low" if negative_weight == 0 else "Medium"
+            risk_score = 25 if negative_weight == 0 else min(50, 25 + negative_weight // 2)
             crisis_indicator = False
 
         summary = f"Article from {publication} ({language}) regarding {AnalysisService.MONITORED_BRAND}. Sentiment assessed as {sentiment} with {risk_level} risk score ({risk_score}/100)."
@@ -67,5 +77,11 @@ class AnalysisService:
             "summary": summary,
             "crisis_indicator": crisis_indicator,
             "entities": entities,
+            "signals": {
+                "negative": negative_matches,
+                "positive": positive_matches,
+                "negative_weight": negative_weight,
+                "positive_weight": positive_weight,
+            },
             "timestamp": datetime.now().isoformat()
         }

@@ -13,7 +13,9 @@ import {
   fetchSources, 
   fetchAlerts, 
   fetchEmailInbox, 
-  fetchProcessingJobs 
+  fetchProcessingJobs,
+  fetchRssStatus,
+  getRealtimeEventsUrl
 } from "@/lib/api";
 
 export default function Home() {
@@ -25,9 +27,20 @@ export default function Home() {
   const [alerts, setAlerts] = useState<any[]>([]);
   const [emails, setEmails] = useState<any[]>([]);
   const [jobs, setJobs] = useState<any[]>([]);
+  const [rssStatus, setRssStatus] = useState<any>(null);
+  const [realtimeConnected, setRealtimeConnected] = useState(false);
 
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+
+  const loadRssData = async () => {
+    try {
+      const statusRes = await fetchRssStatus();
+      setRssStatus(statusRes);
+    } catch (err: any) {
+      console.warn("RSS status sync warning:", err.message);
+    }
+  };
 
   const loadAllData = async () => {
     try {
@@ -55,8 +68,26 @@ export default function Home() {
 
   useEffect(() => {
     loadAllData();
-    const interval = setInterval(loadAllData, 10000); // Periodic 10s sync
-    return () => clearInterval(interval);
+    loadRssData();
+
+    const events = new EventSource(getRealtimeEventsUrl());
+    const refreshFromEvent = () => {
+      loadAllData();
+      loadRssData();
+    };
+    events.onopen = () => setRealtimeConnected(true);
+    events.onerror = () => setRealtimeConnected(false);
+    events.addEventListener("processing", refreshFromEvent);
+    events.addEventListener("rss", refreshFromEvent);
+
+    const mainInterval = setInterval(loadAllData, 10000); // Periodic 10s sync
+    const rssInterval = setInterval(loadRssData, 30000);  // Lightweight 30s RSS status polling
+
+    return () => {
+      clearInterval(mainInterval);
+      clearInterval(rssInterval);
+      events.close();
+    };
   }, []);
 
   const handleSelectEvidence = (id: string) => {
@@ -103,15 +134,21 @@ export default function Home() {
         {activeTab === "overview" && (
           <OverviewTab 
             summary={summary} 
+            rssStatus={rssStatus}
+            realtimeConnected={realtimeConnected}
             onSelectEvidence={handleSelectEvidence}
             onNavigateTab={setActiveTab}
+            onRefreshData={loadAllData}
+            onRefreshRss={loadRssData}
           />
         )}
 
         {activeTab === "sources" && (
           <SourcesTab 
             sources={sources} 
+            rssStatus={rssStatus}
             onHarvestComplete={loadAllData}
+            onRefreshRss={loadRssData}
             onSelectEvidence={handleSelectEvidence}
           />
         )}
@@ -153,7 +190,7 @@ export default function Home() {
       <footer className="border-t border-slate-900 py-6 mt-12 bg-slate-950 text-center text-xs text-slate-500">
         <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row justify-between items-center gap-2">
           <div>PressPulse AI — Print & Regional Media Automation Platform</div>
-          <div>Hackathon MVP • Local SQLite Audit Store • Entity Preservation Engine</div>
+          <div>Enterprise Edition • Local SQLite Audit Store • Entity Preservation Engine</div>
         </div>
       </footer>
 

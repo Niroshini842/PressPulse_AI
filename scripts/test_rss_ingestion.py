@@ -50,9 +50,9 @@ def run_rss_tests():
     conn.close()
 
     added_items = total_rss_items - initial_rss_items
-    assert total_rss_docs > 0, "No RSS documents found in DB"
+    assert total_rss_items > 0, "No RSS items found in DB"
     assert added_items == first_run["new_articles_count"], f"Mismatch in DB items added ({added_items} vs {first_run['new_articles_count']})"
-    print(f"[OK] Database persistence verified: {total_rss_docs} total documents & {added_items} new RSS items stored in this run.")
+    print(f"[OK] Database persistence verified: {total_rss_items} total RSS items stored ({added_items} in this run).")
 
     # TEST 3: Deduplication Test (Immediate Second Run)
     print("\n--- TEST 3: Deduplication Verification (Second Run) ---")

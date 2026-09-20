@@ -1,27 +1,39 @@
 "use client";
 
 import React, { useState } from "react";
-import { 
-  Newspaper, 
-  Play, 
-  RotateCw, 
-  FileText, 
-  Eye, 
+import {
+  Newspaper,
+  Play,
+  RotateCw,
+  FileText,
+  Eye,
   Info,
   ExternalLink,
   ChevronRight,
   Sparkles,
-  X
+  X,
+  Rss,
+  RefreshCw,
+  Radio,
+  Plus
 } from "lucide-react";
-import { harvestSource, fetchSourceArticles } from "@/lib/api";
+import { harvestSource, fetchSourceArticles, triggerRssHarvest, addRssSource } from "@/lib/api";
 
 interface SourcesTabProps {
   sources: any[];
+  rssStatus?: any;
   onHarvestComplete: () => void;
+  onRefreshRss?: () => void;
   onSelectEvidence: (articleOrAlertId: string) => void;
 }
 
-export function SourcesTab({ sources, onHarvestComplete, onSelectEvidence }: SourcesTabProps) {
+export function SourcesTab({
+  sources,
+  rssStatus,
+  onHarvestComplete,
+  onRefreshRss,
+  onSelectEvidence
+}: SourcesTabProps) {
   const [harvestingId, setHarvestingId] = useState<string | null>(null);
   const [harvestProgress, setHarvestProgress] = useState<string | null>(null);
   const [harvestLog, setHarvestLog] = useState<string[]>([]);
@@ -31,37 +43,97 @@ export function SourcesTab({ sources, onHarvestComplete, onSelectEvidence }: Sou
   const [sourceArticles, setSourceArticles] = useState<any[]>([]);
   const [loadingArticles, setLoadingArticles] = useState<boolean>(false);
 
+  // State for adding custom live RSS feed source
+  const [showAddModal, setShowAddModal] = useState<boolean>(false);
+  const [newPub, setNewPub] = useState<string>("");
+  const [newLang, setNewLang] = useState<string>("Hindi");
+  const [newEdition, setNewEdition] = useState<string>("Digital Regional RSS");
+  const [newUrl, setNewUrl] = useState<string>("");
+  const [isAddingSource, setIsAddingSource] = useState<boolean>(false);
+
+  const handleAddCustomSourceSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newPub || !newUrl) return;
+    setIsAddingSource(true);
+    try {
+      await addRssSource(newPub, newLang, newEdition, newUrl);
+      setShowAddModal(false);
+      setNewPub("");
+      setNewUrl("");
+      if (onRefreshRss) onRefreshRss();
+      onHarvestComplete();
+    } catch (err: any) {
+      alert(`Failed to add source: ${err.message}`);
+    } finally {
+      setIsAddingSource(false);
+    }
+  };
+
+
   const handleRunHarvest = async (source: any) => {
     setHarvestingId(source.source_id);
-    setHarvestProgress(`Initializing simulated harvest adapter for ${source.publication}...`);
-    setHarvestLog([
-      `[06:05:01 AM] Triggered harvest schedule for ${source.publication} (${source.edition})`,
-      `[06:05:02 AM] Simulated ePaper source connector active (Source Type: ${source.source_type})`,
-      `[06:05:04 AM] Retrieved page snapshots from local storage repository`,
-      `[06:05:06 AM] Passing retrieved document to Ingestion Pipeline...`
-    ]);
+    const isRss = source.source_type === "Digital RSS" || source.feed_url;
+    const timeStr = new Date().toLocaleTimeString();
 
-    try {
-      await new Promise((resolve) => setTimeout(resolve, 900));
-      const result = await harvestSource(source.source_id);
-      
-      setHarvestLog((prev) => [
-        ...prev,
-        `[06:05:08 AM] OCR Completed: ${result.result?.language} Script Detected`,
-        `[06:05:09 AM] English Translation & Entity Preservation Completed`,
-        `[06:05:10 AM] Risk Assessment: ${result.result?.risk_level} Risk Level Generated`
+    if (isRss) {
+      setHarvestProgress(`Fetching real-time RSS feed for ${source.publication}...`);
+      setHarvestLog([
+        `[${timeStr}] Initializing real-time RSS harvest for ${source.publication}`,
+        `[${timeStr}] Fetching live feed entries from ${source.feed_url || source.publication}`,
+        `[${timeStr}] SHA-256 deduplication & 7-stage processing pipeline active...`
       ]);
 
-      setHarvestProgress(`Harvest & processing completed for ${source.publication}!`);
-      setTimeout(() => {
-        setHarvestingId(null);
-        setHarvestProgress(null);
-        onHarvestComplete();
-      }, 1000);
+      try {
+        const res = await triggerRssHarvest();
+        const result = res.result || {};
+        setHarvestLog((prev) => [
+          ...prev,
+          `[${new Date().toLocaleTimeString()}] Pipeline Complete: ${result.new_articles_count ?? 0} new article(s), ${result.duplicates_skipped ?? 0} duplicate(s) skipped`,
+          `[${new Date().toLocaleTimeString()}] Traceability package & alert index updated`
+        ]);
 
-    } catch (err: any) {
-      setHarvestProgress(`Harvest failed: ${err.message}`);
-      setTimeout(() => setHarvestingId(null), 2000);
+        setHarvestProgress(`RSS Harvest completed for ${source.publication}!`);
+        setTimeout(() => {
+          setHarvestingId(null);
+          setHarvestProgress(null);
+          if (onRefreshRss) onRefreshRss();
+          onHarvestComplete();
+        }, 1000);
+      } catch (err: any) {
+        setHarvestProgress(`RSS harvest failed: ${err.message}`);
+        setTimeout(() => setHarvestingId(null), 2000);
+      }
+    } else {
+      setHarvestProgress(`Initializing simulated harvest adapter for ${source.publication}...`);
+      setHarvestLog([
+        `[${timeStr}] Triggered harvest schedule for ${source.publication} (${source.edition})`,
+        `[${timeStr}] Simulated ePaper source connector active (Source Type: ${source.source_type})`,
+        `[${timeStr}] Retrieved page snapshots from local storage repository`,
+        `[${timeStr}] Passing retrieved document to Ingestion Pipeline...`
+      ]);
+
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 900));
+        const result = await harvestSource(source.source_id);
+
+        setHarvestLog((prev) => [
+          ...prev,
+          `[${new Date().toLocaleTimeString()}] OCR Completed: ${result.result?.language} Script Detected`,
+          `[${new Date().toLocaleTimeString()}] English Translation & Entity Preservation Completed`,
+          `[${new Date().toLocaleTimeString()}] Risk Assessment: ${result.result?.risk_level} Risk Level Generated`
+        ]);
+
+        setHarvestProgress(`Harvest & processing completed for ${source.publication}!`);
+        setTimeout(() => {
+          setHarvestingId(null);
+          setHarvestProgress(null);
+          onHarvestComplete();
+        }, 1000);
+
+      } catch (err: any) {
+        setHarvestProgress(`Harvest failed: ${err.message}`);
+        setTimeout(() => setHarvestingId(null), 2000);
+      }
     }
   };
 
@@ -80,7 +152,7 @@ export function SourcesTab({ sources, onHarvestComplete, onSelectEvidence }: Sou
 
   return (
     <div className="space-y-6">
-      
+
       {/* Header */}
       <div className="bg-slate-900 p-6 rounded-2xl border border-slate-800 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div>
@@ -90,14 +162,105 @@ export function SourcesTab({ sources, onHarvestComplete, onSelectEvidence }: Sou
           </p>
         </div>
 
-        {/* Informational Badge for Simulated Adapters */}
+        {/* Action Buttons */}
         <div className="flex items-center gap-2">
-          <span className="text-xs text-blue-300 bg-blue-500/10 border border-blue-500/30 px-3.5 py-1.5 rounded-xl flex items-center gap-2 font-medium">
-            <Info className="w-4 h-4 text-blue-400 shrink-0" />
-            Simulated Harvest Adapters (Local Files)
-          </span>
+          <button
+            onClick={() => setShowAddModal(true)}
+            className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold transition shadow-md shadow-blue-600/20 flex items-center gap-2 uppercase tracking-wide"
+          >
+            <Plus className="w-4 h-4" />
+            ADD LIVE RSS FEED
+          </button>
         </div>
       </div>
+
+      {/* Add Custom RSS Feed Modal */}
+      {showAddModal && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 max-w-md w-full shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div className="flex items-center gap-2">
+                <Rss className="w-5 h-5 text-blue-400" />
+                <h3 className="font-bold text-white text-base">Add Custom Live RSS Source</h3>
+              </div>
+              <button onClick={() => setShowAddModal(false)} className="text-slate-400 hover:text-white">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleAddCustomSourceSubmit} className="space-y-3.5">
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">Publication Name</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Dainik Bhaskar / Sakshi / Dinamalar"
+                  value={newPub}
+                  onChange={(e) => setNewPub(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">Language</label>
+                  <select
+                    value={newLang}
+                    onChange={(e) => setNewLang(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
+                  >
+                    <option value="Hindi">Hindi</option>
+                    <option value="Telugu">Telugu</option>
+                    <option value="Tamil">Tamil</option>
+                    <option value="Marathi">Marathi</option>
+                    <option value="Bengali">Bengali</option>
+                    <option value="English">English</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">Edition Tag</label>
+                  <input
+                    type="text"
+                    value={newEdition}
+                    onChange={(e) => setNewEdition(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1">RSS Feed URL</label>
+                <input
+                  type="url"
+                  required
+                  placeholder="https://example.com/rss.xml"
+                  value={newUrl}
+                  onChange={(e) => setNewUrl(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500 font-mono text-xs"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowAddModal(false)}
+                  className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isAddingSource}
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold flex items-center gap-1.5"
+                >
+                  {isAddingSource ? "Adding..." : "Add Source"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Harvest Progress Overlay Banner */}
       {harvestingId && (
@@ -200,7 +363,7 @@ export function SourcesTab({ sources, onHarvestComplete, onSelectEvidence }: Sou
         {sources.map((source) => {
           const isHarvesting = harvestingId === source.source_id;
           return (
-            <div 
+            <div
               key={source.source_id}
               className="bg-slate-900 border border-slate-800 rounded-2xl p-5 hover:border-slate-700 transition flex flex-col justify-between"
             >

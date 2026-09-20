@@ -1,13 +1,13 @@
 "use client";
 
 import React, { useState } from "react";
-import { 
-  Cpu, 
-  CheckCircle2, 
-  Clock, 
-  FileText, 
-  ChevronRight, 
-  AlertTriangle, 
+import {
+  Cpu,
+  CheckCircle2,
+  Clock,
+  FileText,
+  ChevronRight,
+  AlertTriangle,
   Eye,
   Check
 } from "lucide-react";
@@ -34,7 +34,7 @@ export function ProcessingTab({ jobs, onSelectEvidence }: ProcessingTabProps) {
 
   return (
     <div className="space-y-6">
-      
+
       {/* Header */}
       <div className="bg-slate-900 p-6 rounded-2xl border border-slate-800 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
@@ -51,7 +51,7 @@ export function ProcessingTab({ jobs, onSelectEvidence }: ProcessingTabProps) {
 
       {/* Main Grid: Jobs List & Interactive Stage Inspector */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        
+
         {/* Left Column: Jobs List (1 Col) */}
         <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
           <h3 className="text-sm font-bold uppercase tracking-wider text-slate-400 px-2">Completed & Active Jobs</h3>
@@ -73,11 +73,17 @@ export function ProcessingTab({ jobs, onSelectEvidence }: ProcessingTabProps) {
                     <div className="flex items-center gap-2">
                       <span className="font-semibold text-sm text-white">{job.publication}</span>
                       <span className={`px-2 py-0.2 rounded text-[10px] font-mono ${
-                        job.is_scanned 
-                          ? "bg-amber-500/10 text-amber-400 border border-amber-500/20" 
-                          : "bg-blue-500/10 text-blue-400 border border-blue-500/20"
+                        job.source_type === "Digital RSS Feed"
+                          ? "bg-purple-500/10 text-purple-400 border border-purple-500/20"
+                          : job.is_scanned
+                            ? "bg-amber-500/10 text-amber-400 border border-amber-500/20"
+                            : "bg-blue-500/10 text-blue-400 border border-blue-500/20"
                       }`}>
-                        {job.is_scanned ? "Scanned PDF → OCR" : "Text PDF"}
+                        {job.source_type === "Digital RSS Feed"
+                          ? "Digital RSS Feed"
+                          : job.is_scanned
+                            ? "Scanned PDF → OCR"
+                            : "Text PDF"}
                       </span>
                     </div>
 
@@ -125,11 +131,13 @@ export function ProcessingTab({ jobs, onSelectEvidence }: ProcessingTabProps) {
                 <div className="flex items-center gap-3">
                   <FileText className="w-5 h-5 text-indigo-400" />
                   <div>
-                    <div className="text-xs font-semibold text-slate-300">Document Type Classifier</div>
+                    <div className="text-xs font-semibold text-slate-300">Document &amp; Ingestion Classifier</div>
                     <div className="text-xs text-slate-400 font-mono mt-0.5">
-                      {selectedJob.is_scanned 
-                        ? "Scanned PDF / Image detected → Sent through OCR Pipeline" 
-                        : "Searchable Text PDF detected → Direct stream text extraction"}
+                      {selectedJob.source_type === "Digital RSS Feed"
+                        ? "Digital News RSS Feed detected → Digital Text Extraction"
+                        : selectedJob.is_scanned
+                          ? "Scanned PDF / Image detected → Regional OCR Pipeline"
+                          : "Searchable Text PDF detected → Direct Text Extraction"}
                     </div>
                   </div>
                 </div>
@@ -147,11 +155,22 @@ export function ProcessingTab({ jobs, onSelectEvidence }: ProcessingTabProps) {
                     const loggedEvent = (selectedJob.events || []).find((e: any) => e.stage === stg.key);
                     const isDone = !!loggedEvent;
 
+                    let stageDisplayTitle = stg.title;
+                    if (stg.key === "OCR") {
+                      if (selectedJob.source_type === "Digital RSS Feed") {
+                        stageDisplayTitle = "Digital Text Extraction";
+                      } else if (!selectedJob.is_scanned) {
+                        stageDisplayTitle = "Direct Text Extraction";
+                      } else {
+                        stageDisplayTitle = "Regional OCR";
+                      }
+                    }
+
                     return (
                       <div key={i} className="relative flex items-start gap-4 pl-1">
                         <div className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 z-10 text-xs font-bold ${
-                          isDone 
-                            ? "bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/20" 
+                          isDone
+                            ? "bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/20"
                             : "bg-slate-800 text-slate-400 border border-slate-700"
                         }`}>
                           {isDone ? <Check className="w-4 h-4 stroke-[3]" /> : i + 1}
@@ -159,14 +178,14 @@ export function ProcessingTab({ jobs, onSelectEvidence }: ProcessingTabProps) {
 
                         <div className="bg-slate-950/70 p-3.5 rounded-xl border border-slate-800 flex-1">
                           <div className="flex justify-between items-center">
-                            <span className="font-medium text-sm text-slate-200">{stg.title}</span>
+                            <span className="font-medium text-sm text-slate-200">{stageDisplayTitle}</span>
                             {loggedEvent && (
                               <span className="text-[10px] font-mono text-slate-400">
                                 {new Date(loggedEvent.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
                               </span>
                             )}
                           </div>
-                          
+
                           <p className="text-xs text-slate-400 mt-1">
                             {loggedEvent ? loggedEvent.message : stg.desc}
                           </p>

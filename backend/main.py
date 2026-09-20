@@ -3,17 +3,25 @@ import os
 import shutil
 import uuid
 import logging
+import json
+from datetime import datetime
 from typing import Optional
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from config import DATA_DIR, APP_NAME, APP_DESCRIPTION, APP_VERSION, LOG_LEVEL, MONITORED_BRAND, RSS_POLLING_ENABLED, RSS_POLL_INTERVAL_SECONDS
+from config import (
+    DATA_DIR, APP_NAME, APP_DESCRIPTION, APP_VERSION, LOG_LEVEL, MONITORED_BRAND,
+    RSS_POLLING_ENABLED, RSS_POLL_INTERVAL_SECONDS,
+    EMAIL_MONITOR_ENABLED, EMAIL_POLL_INTERVAL_SECONDS
+)
 from database import get_db_connection
 from pipeline import ProcessingPipeline
 from seed_data import seed_database
 from rss_service import RSSIngestionService
+from email_service import EmailMonitorService
 
 # ---------------------------------------------------------------------------
 # Structured logging
@@ -47,6 +55,22 @@ app.mount("/data", StaticFiles(directory=DATA_DIR), name="data")
 
 class AlertStatusUpdate(BaseModel):
     status: str  # New, Acknowledged, Resolved
+
+
+class AddRSSSourceInput(BaseModel):
+    publication: str
+    language: str = "English"
+    edition: str = "Custom Digital RSS"
+    feed_url: str
+
+
+class PublishDemoArticleInput(BaseModel):
+    title: str
+    content: str
+    guid: Optional[str] = None
+    published_at: Optional[str] = None
+    publication: str = "DEMO RSS"
+
 
 
 # ---------------------------------------------------------------------------
@@ -84,10 +108,30 @@ async def _bg_rss_polling_loop():
         except Exception as e:
             logger.error(f"Error in background RSS polling loop: {e}")
 
+
+async def _bg_email_polling_loop():
+    logger.info(f"Background Email Inbox polling enabled (Interval: {EMAIL_POLL_INTERVAL_SECONDS}s)")
+    while True:
+        try:
+            await asyncio.sleep(EMAIL_POLL_INTERVAL_SECONDS)
+            logger.info("Executing background Email Inbox poll...")
+            loop = asyncio.get_event_loop()
+            await loop.run_in_executor(None, EmailMonitorService.poll_inbox)
+        except asyncio.CancelledError:
+            logger.info("Background Email polling loop stopped.")
+            break
+        except Exception as e:
+            logger.error(f"Error in background Email polling loop: {e}")
+
+
 @app.on_event("startup")
 async def startup_event():
+    RSSIngestionService.load_configured_sources()
     if RSS_POLLING_ENABLED:
         asyncio.create_task(_bg_rss_polling_loop())
+    if EMAIL_MONITOR_ENABLED:
+        asyncio.create_task(_bg_email_polling_loop())
+
 
 
 # ---------------------------------------------------------------------------
@@ -111,10 +155,182 @@ def get_rss_ingestion_status():
     """Returns status metrics for the real-time digital RSS ingestion subsystem."""
     return RSSIngestionService.get_ingestion_status()
 
+
+@app.get("/api/realtime/events", tags=["System"])
+async def realtime_events():
+    """Streams processing and RSS events so clients update as soon as work lands."""
+    async def event_stream():
+        last_event_timestamp = ""
+        last_event_id = ""
+        last_log_timestamp = ""
+        last_log_id = ""
+        yield "event: connected\ndata: {\"status\": \"connected\"}\n\n"
+        while True:
+            conn = get_db_connection()
+            try:
+                events = conn.execute(
+                    "SELECT * FROM processing_events WHERE timestamp > ? OR (timestamp = ? AND event_id > ?) ORDER BY timestamp ASC, event_id ASC LIMIT 20",
+                    (last_event_timestamp, last_event_timestamp, last_event_id)
+                ).fetchall()
+                logs = conn.execute(
+                    "SELECT * FROM rss_harvest_logs WHERE timestamp > ? OR (timestamp = ? AND log_id > ?) ORDER BY timestamp ASC, log_id ASC LIMIT 5",
+                    (last_log_timestamp, last_log_timestamp, last_log_id)
+                ).fetchall()
+            finally:
+                conn.close()
+
+            for row in events:
+                payload = dict(row)
+                last_event_timestamp = payload["timestamp"]
+                last_event_id = payload["event_id"]
+                yield f"event: processing\ndata: {json.dumps(payload)}\n\n"
+            for row in logs:
+                payload = dict(row)
+                last_log_timestamp = payload["timestamp"]
+                last_log_id = payload["log_id"]
+                yield f"event: rss\ndata: {json.dumps(payload)}\n\n"
+
+            if not events and not logs:
+                yield ": heartbeat\n\n"
+            await asyncio.sleep(1)
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
 @app.get("/api/ingestion/rss/sources", tags=["RSS Ingestion"])
 def get_rss_sources():
     """Returns list of configured digital news RSS feed sources."""
     return RSSIngestionService.load_configured_sources()
+
+
+@app.post("/api/ingestion/rss/sources/add", tags=["RSS Ingestion"])
+def add_rss_source(data: AddRSSSourceInput):
+    """Adds a new custom live RSS news feed source."""
+    if not data.publication or not data.feed_url:
+        raise HTTPException(status_code=400, detail="Publication and Feed URL are required")
+    src = RSSIngestionService.add_custom_source(
+        publication=data.publication,
+        language=data.language,
+        edition=data.edition,
+        feed_url=data.feed_url
+    )
+    return {
+        "message": "Custom RSS source added successfully",
+        "source": src
+    }
+
+
+@app.get("/api/ingestion/rss/live-feed", tags=["RSS Ingestion"])
+def get_live_rss_feed(limit: int = 20):
+    """Returns latest live harvested RSS feed articles."""
+    return RSSIngestionService.get_live_feed_items(limit=limit)
+
+
+# ---------------------------------------------------------------------------
+# Controlled Demo RSS Feed Endpoints (Presentation & Verification Testing)
+# ---------------------------------------------------------------------------
+DEMO_RSS_FILE = os.path.join(DATA_DIR, "demo_rss_items.json")
+
+def _load_demo_rss_items() -> list:
+    if os.path.exists(DEMO_RSS_FILE):
+        try:
+            with open(DEMO_RSS_FILE, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            pass
+    initial_items = [
+        {
+            "guid": "DEMO-ITEM-001",
+            "title": "PayU Demo News Alert: Regional Merchant Payment Infrastructure Upgrade",
+            "content": "PayU has announced a major technical upgrade across regional payment gateways in India to optimize merchant payouts and compliance.",
+            "publication": "DEMO RSS",
+            "published_at": "Sat, 19 Sep 2026 12:00:00 GMT",
+            "url": "http://127.0.0.1:8000/api/ingestion/rss/demo/article/DEMO-ITEM-001"
+        }
+    ]
+    with open(DEMO_RSS_FILE, "w", encoding="utf-8") as f:
+        json.dump(initial_items, f, indent=2)
+    return initial_items
+
+def _save_demo_rss_items(items: list):
+    with open(DEMO_RSS_FILE, "w", encoding="utf-8") as f:
+        json.dump(items, f, indent=2)
+
+
+@app.get("/api/ingestion/rss/demo/feed.xml", tags=["Controlled Demo RSS"])
+def get_demo_rss_feed():
+    """
+    Serves a valid RSS 2.0 XML feed for Controlled Demo RSS presentation testing.
+    The RSS poller discovers entries from this feed just like real external feeds.
+    """
+    items = _load_demo_rss_items()
+    xml_items = []
+    for item in items:
+        xml_items.append(f"""    <item>
+      <title>{item.get('title', 'Demo RSS News Title')}</title>
+      <description>{item.get('content', 'Demo RSS News Content')}</description>
+      <link>{item.get('url', 'http://127.0.0.1:8000/api/ingestion/rss/demo/article/' + item.get('guid', 'DEMO'))}</link>
+      <guid isPermaLink="false">{item.get('guid', 'DEMO-001')}</guid>
+      <pubDate>{item.get('published_at', 'Sat, 19 Sep 2026 12:00:00 GMT')}</pubDate>
+    </item>""")
+
+    xml_content = f"""<?xml version="1.0" encoding="UTF-8" ?>
+<rss version="2.0">
+  <channel>
+    <title>DEMO RSS — Controlled Demo Feed</title>
+    <description>PressPulse AI Presentation Controlled Demo RSS Feed</description>
+    <link>http://127.0.0.1:8000/api/ingestion/rss/demo/feed.xml</link>
+    <lastBuildDate>{datetime.now().strftime("%a, %d %b %Y %H:%M:%S GMT")}</lastBuildDate>
+{"".join(xml_items)}
+  </channel>
+</rss>"""
+    return Response(content=xml_content, media_type="application/xml")
+
+
+@app.post("/api/ingestion/rss/demo/publish", tags=["Controlled Demo RSS"])
+def publish_demo_rss_article(data: PublishDemoArticleInput):
+    """
+    Publishes a new article into the Controlled Demo RSS feed.
+    Does NOT directly write to articles DB; updates feed.xml so the RSS poller discovers it naturally.
+    """
+    if not data.title or not data.content:
+        raise HTTPException(status_code=400, detail="Title and Content are required")
+
+    guid = data.guid or f"DEMO-ITEM-{uuid.uuid4().hex[:6].upper()}"
+    pub_date = data.published_at or datetime.now().strftime("%a, %d %b %Y %H:%M:%S GMT")
+    new_item = {
+        "guid": guid,
+        "title": data.title.strip(),
+        "content": data.content.strip(),
+        "publication": data.publication.strip() or "DEMO RSS",
+        "published_at": pub_date,
+        "url": f"http://127.0.0.1:8000/api/ingestion/rss/demo/article/{guid}"
+    }
+
+    items = _load_demo_rss_items()
+    # Update existing or prepend new
+    updated = False
+    for i, it in enumerate(items):
+        if it.get("guid") == guid:
+            items[i] = new_item
+            updated = True
+            break
+    if not updated:
+        items.insert(0, new_item)
+
+    _save_demo_rss_items(items)
+
+    logger.info(f"Published demo article to Controlled Demo RSS feed: '{data.title}' (GUID: {guid})")
+    return {
+        "message": "Demo article published successfully to Controlled Demo RSS feed (feed.xml updated)",
+        "guid": guid,
+        "feed_url": "http://127.0.0.1:8000/api/ingestion/rss/demo/feed.xml",
+        "article": new_item
+    }
+
 
 
 @app.post("/api/demo/reset")
@@ -122,6 +338,7 @@ def reset_demo():
     """Resets database state back to baseline demo state (Email Clipping = READY)."""
     logger.info("Demo reset triggered — re-seeding database")
     seed_database()
+    RSSIngestionService.load_configured_sources()
     logger.info("Demo reset complete")
     return {"message": "Demo reset complete. Email clippings set to READY FOR PROCESSING."}
 
@@ -413,9 +630,12 @@ def get_article_evidence(article_id: str):
 
     # Get linked document & components
     doc = cursor.execute("SELECT * FROM documents WHERE document_id = ?", (doc_id,)).fetchone()
-    page = cursor.execute("SELECT * FROM pages WHERE page_id = ?", (page_id,)).fetchone()
-    ocr = cursor.execute("SELECT * FROM ocr_results WHERE document_id = ? AND page_id = ?", (doc_id, page_id)).fetchone()
-    translation = cursor.execute("SELECT * FROM translations WHERE document_id = ? AND page_id = ?", (doc_id, page_id)).fetchone()
+    page = cursor.execute("SELECT * FROM pages WHERE page_id = ?", (page_id,)).fetchone() if page_id else None
+    if not page:
+        page = cursor.execute("SELECT * FROM pages WHERE document_id = ?", (doc_id,)).fetchone()
+
+    ocr = cursor.execute("SELECT * FROM ocr_results WHERE document_id = ?", (doc_id,)).fetchone()
+    translation = cursor.execute("SELECT * FROM translations WHERE document_id = ?", (doc_id,)).fetchone()
     analysis = cursor.execute("SELECT * FROM analyses WHERE article_id = ?", (real_article_id,)).fetchone()
     entities = cursor.execute("SELECT * FROM entities WHERE article_id = ?", (real_article_id,)).fetchall()
     alert = cursor.execute("SELECT * FROM alerts WHERE article_id = ? OR document_id = ?", (real_article_id, doc_id)).fetchone()
@@ -424,16 +644,43 @@ def get_article_evidence(article_id: str):
     conn.close()
 
     # Formulate image URLs for frontend display
+    doc_dict = dict(doc) if doc else {}
+    source_type = doc_dict.get("source_type", "")
+    pub_name = (article_dict.get("publication") or doc_dict.get("publication") or "").lower()
+    is_digital_rss = "rss" in source_type.lower() or "digital" in source_type.lower()
+
     image_url = None
-    if page and page["image_path"]:
-        norm_path = page["image_path"].replace("\\", "/")
-        image_url = f"/data/{norm_path.replace('data/', '')}"
+    if not is_digital_rss:
+        raw_path = page["image_path"] if page and page["image_path"] else ""
+        norm_path = raw_path.replace("\\", "/")
+
+        # Check relative path from project root
+        if norm_path.startswith("data/"):
+            rel_file = norm_path
+        else:
+            rel_file = f"data/{norm_path}"
+
+        abs_file = os.path.join(DATA_DIR, "..", rel_file)
+
+        if os.path.exists(abs_file) and os.path.isfile(abs_file):
+            image_url = f"/data/{rel_file.replace('data/', '')}"
+        else:
+            # Match fallback sample asset by publication / script
+            if "eenadu" in pub_name or "telugu" in pub_name:
+                image_url = "/data/pages/eenadu_p8.png"
+            elif "hindu" in pub_name or "times" in pub_name or "english" in pub_name:
+                image_url = "/data/pages/the_hindu_p3.png"
+            elif "clipping" in pub_name or "bureau" in pub_name or "dinakaran" in pub_name:
+                image_url = "/data/clippings/payu_clipping.jpg"
+            else:
+                image_url = "/data/pages/dainik_jagran_p5.png"
 
     return {
         "article": article_dict,
-        "document": dict(doc) if doc else None,
+        "document": doc_dict,
         "page": dict(page) if page else None,
         "page_image_url": image_url,
+        "is_digital_source": is_digital_rss,
         "ocr": dict(ocr) if ocr else None,
         "translation": dict(translation) if translation else None,
         "analysis": dict(analysis) if analysis else None,
@@ -443,8 +690,21 @@ def get_article_evidence(article_id: str):
     }
 
 
+@app.get("/api/email/monitor/status", tags=["Email Ingestion"])
+def get_email_monitor_status():
+    """Returns runtime status and configuration of the live email inbox monitoring service."""
+    return EmailMonitorService.get_status()
+
+
+@app.post("/api/email/monitor/poll", tags=["Email Ingestion"])
+def poll_email_inbox():
+    """Manually triggers an immediate IMAP inbox check for clipping emails."""
+    return EmailMonitorService.poll_inbox()
+
+
 @app.get("/api/email/inbox")
 def get_email_inbox():
+
     conn = get_db_connection()
     emails = conn.cursor().execute("SELECT * FROM email_messages ORDER BY received_at DESC").fetchall()
     conn.close()

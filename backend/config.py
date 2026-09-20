@@ -70,6 +70,18 @@ RSS_POLL_INTERVAL_SECONDS: int = int(_get("RSS_POLL_INTERVAL_SECONDS", "300"))
 RSS_CONFIG_FILE: str = _get("RSS_CONFIG_FILE", str(_backend_dir / "rss_sources.json"))
 
 # ---------------------------------------------------------------------------
+# Email Bureau Monitoring Configuration
+# ---------------------------------------------------------------------------
+EMAIL_MONITOR_ENABLED: bool = _get("EMAIL_MONITOR_ENABLED", "false").lower() in ("true", "1", "yes")
+EMAIL_HOST: str = _get("EMAIL_HOST", "imap.gmail.com")
+EMAIL_PORT: int = int(_get("EMAIL_PORT", "993"))
+EMAIL_USERNAME: str = _get("EMAIL_USERNAME", "")
+EMAIL_PASSWORD: str = _get("EMAIL_PASSWORD", "")
+EMAIL_USE_SSL: bool = _get("EMAIL_USE_SSL", "true").lower() in ("true", "1", "yes")
+EMAIL_FOLDER: str = _get("EMAIL_FOLDER", "INBOX")
+EMAIL_POLL_INTERVAL_SECONDS: int = int(_get("EMAIL_POLL_INTERVAL_SECONDS", "60"))
+
+# ---------------------------------------------------------------------------
 # Application metadata
 # ---------------------------------------------------------------------------
 APP_VERSION: str = "1.0.0"

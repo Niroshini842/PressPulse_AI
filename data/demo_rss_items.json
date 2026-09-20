@@ -1,0 +1,10 @@
+[
+  {
+    "guid": "DEMO-ITEM-001",
+    "title": "PayU Demo News Alert: Regional Merchant Payment Infrastructure Upgrade",
+    "content": "PayU has announced a major technical upgrade across regional payment gateways in India to optimize merchant payouts and compliance.",
+    "publication": "DEMO RSS",
+    "published_at": "Sat, 19 Sep 2026 12:00:00 GMT",
+    "url": "http://127.0.0.1:8000/api/ingestion/rss/demo/article/DEMO-ITEM-001"
+  }
+]

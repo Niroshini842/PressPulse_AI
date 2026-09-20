@@ -22,5 +22,21 @@
     "edition": "India News RSS",
     "feed_url": "https://feeds.feedburner.com/ndtvnews-top-stories",
     "enabled": true
+  },
+  {
+    "source_id": "SRC-RSS-AU-HIN",
+    "publication": "Amar Ujala",
+    "language": "Hindi",
+    "edition": "National Hindi RSS",
+    "feed_url": "https://www.amarujala.com/rss/national-news.xml",
+    "enabled": true
+  },
+  {
+    "source_id": "SRC-RSS-CUST-92067A",
+    "publication": "LiveMint",
+    "language": "English",
+    "edition": "Financial RSS",
+    "feed_url": "https://www.livemint.com/rss/news",
+    "enabled": true
   }
 ]

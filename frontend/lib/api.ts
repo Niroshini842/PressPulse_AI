@@ -9,6 +9,10 @@ function getApiBase(): string {
 
 const API_BASE = getApiBase();
 
+export function getRealtimeEventsUrl() {
+  return `${API_BASE}/realtime/events`;
+}
+
 
 export async function resetDemo() {
   const res = await fetch(`${API_BASE}/demo/reset`, { method: "POST" });
@@ -96,6 +100,20 @@ export async function processEmail(emailId: string) {
   return res.json();
 }
 
+export async function fetchEmailMonitorStatus() {
+  const res = await fetch(`${API_BASE}/email/monitor/status`);
+  if (!res.ok) throw new Error("Failed to fetch email monitor status");
+  return res.json();
+}
+
+export async function triggerEmailPoll() {
+  const res = await fetch(`${API_BASE}/email/monitor/poll`, {
+    method: "POST",
+  });
+  if (!res.ok) throw new Error("Failed to trigger email poll");
+  return res.json();
+}
+
 export async function fetchProcessingJobs() {
   const res = await fetch(`${API_BASE}/processing/jobs`);
   if (!res.ok) throw new Error("Failed to fetch processing jobs");
@@ -114,4 +132,48 @@ export async function fetchRssStatus() {
   const res = await fetch(`${API_BASE}/ingestion/rss/status`);
   if (!res.ok) throw new Error("Failed to fetch RSS status");
   return res.json();
+}
+
+export async function fetchRssSources() {
+  const res = await fetch(`${API_BASE}/ingestion/rss/sources`);
+  if (!res.ok) throw new Error("Failed to fetch RSS sources");
+  return res.json();
+}
+
+export async function addRssSource(publication: string, language: string, edition: string, feedUrl: string) {
+  const res = await fetch(`${API_BASE}/ingestion/rss/sources/add`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ publication, language, edition, feed_url: feedUrl }),
+  });
+  if (!res.ok) throw new Error("Failed to add custom RSS source");
+  return res.json();
+}
+
+export async function fetchLiveFeedItems(limit: number = 20) {
+  const res = await fetch(`${API_BASE}/ingestion/rss/live-feed?limit=${limit}`);
+  if (!res.ok) throw new Error("Failed to fetch live RSS feed items");
+  return res.json();
+}
+
+export function subscribeRealtimeEvents(onEvent: (event: string, data: any) => void) {
+  if (typeof window === "undefined") return () => {};
+  const baseUrl = API_BASE.replace(/\/api$/, "");
+  const eventSource = new EventSource(`${baseUrl}/api/realtime/events`);
+
+  eventSource.addEventListener("processing", (e) => {
+    try {
+      onEvent("processing", JSON.parse(e.data));
+    } catch (err) {}
+  });
+
+  eventSource.addEventListener("rss", (e) => {
+    try {
+      onEvent("rss", JSON.parse(e.data));
+    } catch (err) {}
+  });
+
+  return () => {
+    eventSource.close();
+  };
 }
