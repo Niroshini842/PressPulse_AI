@@ -50,28 +50,28 @@ class OCRService:
     @staticmethod
     def _get_fallback_text(filename: str) -> dict:
         fn_lower = filename.lower()
-        if "jagran" in fn_lower or "hindi" in fn_lower:
+        if "dainik_jagran_p5" in fn_lower or "jagran" in fn_lower:
             return {
                 "text": "पेयू (PayU) भुगतान सेवा में बड़ी तकनीकी खामी, व्यापारियों के करोड़ रुपये अटके।\nनई दिल्ली (विशेष प्रतिनिधि): देश की प्रमुख डिजिटल भुगतान प्रदाता कंपनी पेयू (PayU) के सर्वर में मंगलवार रात आई बड़ी खराबी के कारण हजारों व्यापारियों के भुगतान अटक गए हैं। व्यापारी संगठनों ने भारतीय रिजर्व बैंक (RBI) और वित्त मंत्री निर्मला सीतारमण (Nirmala Sitharaman) से तत्काल हस्तक्षेप की मांग की है।",
                 "confidence": 0.945
             }
-        elif "eenadu" in fn_lower or "telugu" in fn_lower:
+        elif "eenadu_p8" in fn_lower or "eenadu" in fn_lower:
             return {
                 "text": "పేయు (PayU) వ్యాలెట్ నిబంధనలపై ఆర్‌బీఐ (RBI) దర్యాప్తు సూచనలు.\nహైదరాబాద్: డిజిటల్ పేమెంట్స్ సంస్థ పేయు (PayU) సేవలపై కస్టమర్ల నుంచి ఫిర్యాదులు వెల్లువెత్తుతున్నాయి. నిబంధనల ఉల్లంఘన జరిగినట్లు ప్రాథమిక నివేదికలు స్పష్టం చేస్తున్నాయి. మర్చంట్ గేట్‌వేలలో సాంకేతిక లోపాల వల్ల విక్రేతలు తీవ్ర నష్టపోయారు.",
                 "confidence": 0.932
             }
-        elif "hindu" in fn_lower or "english" in fn_lower:
+        elif "the_hindu_p3" in fn_lower:
             return {
                 "text": "PayU announces expansion of merchant onboarding infrastructure in South Asia.\nSpecial Correspondent - CHENNAI: Leading fintech service provider PayU today unveiled its new automated onboarding platform aimed at small and medium enterprises across Tier-2 and Tier-3 Indian cities.",
                 "confidence": 0.988
             }
-        elif "clipping" in fn_lower or "bureau" in fn_lower or "payu_clipping" in fn_lower:
+        elif "clipping" in fn_lower or "payu_clipping" in fn_lower:
             return {
                 "text": "தலைப்பு: பேயூ (PayU) கட்டண சேவையில் பாதுகாப்பு தணிக்கை எச்சரிக்கை.\nசென்னை: பிரபல டிஜிட்டல் பணப்பரிவர்த்தனை நிறுவனமான PayU தளத்தில் பாதுகாப்பு குறைபாடுகள் கண்டறியப்பட்டுள்ளதாக மத்திய சைபர் பிரிவு எச்சரித்துள்ளது. வாடிக்கையாளர் தரவு பாதுகாப்பு குறித்து ஆர்பிఐ (RBI) விசாரணைக்கு உத்தரவிட்டுள்ளது.",
                 "confidence": 0.921
             }
         else:
             return {
-                "text": "PayU regional news monitoring snippet. Automated document processing verification record.",
-                "confidence": 0.910
+                "text": "Analysis unavailable — insufficient article text",
+                "confidence": 0.0
             }

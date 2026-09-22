@@ -16,18 +16,21 @@ def seed_database():
         cursor.execute(f"DELETE FROM {t};")
     conn.commit()
 
-    # 1. Seed Demo Sources
+    # 1. Seed ePaper Monitored Sources
     sources = [
-        ("SRC-HIN-01", "Dainik Jagran", "Hindi", "New Delhi Edition", "ePaper PDF", 1, 0, "2026-08-27 06:05:00", "Active"),
-        ("SRC-HIN-02", "Dainik Bhaskar", "Hindi", "Bhopal Edition", "ePaper PDF", 1, 0, "2026-08-27 06:05:00", "Active"),
-        ("SRC-TEL-01", "Eenadu", "Telugu", "Hyderabad Edition", "ePaper PDF", 1, 0, "2026-08-27 06:05:00", "Active"),
-        ("SRC-ENG-01", "The Hindu", "English", "Chennai Edition", "ePaper PDF", 1, 0, "2026-08-27 06:05:00", "Active"),
-        ("SRC-ENG-02", "Times of India", "English", "Mumbai Edition", "ePaper PDF", 1, 0, "2026-08-27 06:05:00", "Active"),
+        ("SRC-HIN-01", "Dainik Jagran", "Hindi", "New Delhi Edition", "ePaper PDF", 1, 1, "https://epaper.jagran.com", "2026-08-27 06:05:00", "AUTHENTICATION REQUIRED", "Publisher paywall access control (HTTP 403 / Login required)"),
+        ("SRC-HIN-02", "Dainik Bhaskar", "Hindi", "Bhopal Edition", "ePaper PDF", 1, 1, "https://epaper.bhaskar.com", "2026-08-27 06:05:00", "AUTHENTICATION REQUIRED", "Publisher paywall access control (HTTP 403 / Login required)"),
+        ("SRC-TEL-01", "Eenadu", "Telugu", "Hyderabad Edition", "ePaper PDF", 1, 1, "https://epaper.eenadu.net", "2026-08-27 06:05:00", "AUTHENTICATION REQUIRED", "Publisher paywall access control (HTTP 403 / Login required)"),
+        ("SRC-ENG-01", "The Hindu", "English", "Chennai Edition", "ePaper PDF", 1, 1, "https://epaper.thehindu.com", "2026-08-27 06:05:00", "AUTHENTICATION REQUIRED", "Publisher subscriber auth required"),
+        ("SRC-ENG-02", "Times of India", "English", "Mumbai Edition", "ePaper PDF", 1, 1, "https://epaper.timesofindia.com", "2026-08-27 06:05:00", "AUTHENTICATION REQUIRED", "Publisher subscriber auth required"),
+        ("SRC-PUB-NHT", "Navhind Times", "English", "Goa Edition", "ePaper PDF", 1, 0, "https://epaper.navhindtimes.in/", "2026-09-21 06:00:00", "PUBLIC / ACTIVE", None),
     ]
     cursor.executemany("""
-        INSERT INTO sources (source_id, publication, language, edition, source_type, enabled, authentication_required, last_harvest, status)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO sources (source_id, publication, language, edition, source_type, enabled, authentication_required, source_url, last_harvest, status, error)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """, sources)
+
+
     conn.commit()
     conn.close()
 
@@ -83,6 +86,14 @@ def seed_database():
     ))
     conn.commit()
     conn.close()
+
+    # 6. Harvest Navhind Times ePaper edition so ePaper articles exist immediately
+    print("Harvesting public ePaper source (Navhind Times)...")
+    try:
+        from epaper_service import EPaperIngestionService
+        EPaperIngestionService.harvest_single_source("SRC-PUB-NHT")
+    except Exception as e:
+        print(f"Initial ePaper harvest error: {e}")
 
     print("Database seeding completed successfully!")
 

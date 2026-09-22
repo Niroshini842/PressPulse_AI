@@ -156,7 +156,55 @@ export async function fetchLiveFeedItems(limit: number = 20) {
   return res.json();
 }
 
+export async function fetchEpaperStatus() {
+  const res = await fetch(`${API_BASE}/ingestion/epaper/status`);
+  if (!res.ok) throw new Error("Failed to fetch ePaper status");
+  return res.json();
+}
+
+export async function triggerEpaperPoll() {
+  const res = await fetch(`${API_BASE}/ingestion/epaper/trigger`, {
+    method: "POST",
+  });
+  if (!res.ok) throw new Error("Failed to trigger ePaper poll");
+  return res.json();
+}
+
+export async function toggleSource(sourceId: string) {
+  const res = await fetch(`${API_BASE}/sources/${sourceId}/toggle`, {
+    method: "POST",
+  });
+  if (!res.ok) throw new Error("Failed to toggle source state");
+  return res.json();
+}
+
+export async function searchEPapers(filters: {
+  q?: string;
+  publication?: string;
+  edition?: string;
+  language?: string;
+  date?: string;
+  date_from?: string;
+  date_to?: string;
+  risk_level?: string;
+}) {
+  const params = new URLSearchParams();
+  if (filters.q) params.append("q", filters.q);
+  if (filters.publication) params.append("publication", filters.publication);
+  if (filters.edition) params.append("edition", filters.edition);
+  if (filters.language) params.append("language", filters.language);
+  if (filters.date) params.append("date", filters.date);
+  if (filters.date_from) params.append("date_from", filters.date_from);
+  if (filters.date_to) params.append("date_to", filters.date_to);
+  if (filters.risk_level) params.append("risk_level", filters.risk_level);
+
+  const res = await fetch(`${API_BASE}/epaper/search?${params.toString()}`);
+  if (!res.ok) throw new Error("Failed to search ePaper OCR");
+  return res.json();
+}
+
 export function subscribeRealtimeEvents(onEvent: (event: string, data: any) => void) {
+
   if (typeof window === "undefined") return () => {};
   const baseUrl = API_BASE.replace(/\/api$/, "");
   const eventSource = new EventSource(`${baseUrl}/api/realtime/events`);

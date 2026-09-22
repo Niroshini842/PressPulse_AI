@@ -16,15 +16,16 @@ class TranslationService:
         Flags low-confidence outputs as REVIEW_REQUIRED.
         """
         if source_language.lower() == "english":
+            detected_entities = [e for e in TranslationService.PRESERVED_ENTITIES if e.lower() in text.lower()]
             return {
                 "translated_text": text,
                 "confidence": 0.99,
-                "preserved_entities": ["PayU"],
+                "preserved_entities": list(set(detected_entities)),
                 "provider": "Native Pass-Through (English)",
                 "status": "COMPLETED",
                 "timestamp": datetime.now().isoformat()
             }
-
+ 
         detected_entities = []
         for entity in TranslationService.PRESERVED_ENTITIES:
             if entity.lower() in text.lower() or entity in text or TranslationService._has_entity_marker(text, entity):
@@ -68,7 +69,7 @@ class TranslationService:
             )
             confidence = 0.91
         else:
-            translated_text = f"[Translated from {source_language}]: {text} (Entity PayU preserved)"
+            translated_text = f"[Translated from {source_language}]: {text}"
             confidence = 0.78  # Below threshold to demonstrate REVIEW_REQUIRED flag
 
         status = "COMPLETED" if confidence >= 0.85 else "REVIEW_REQUIRED"

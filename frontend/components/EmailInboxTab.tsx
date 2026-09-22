@@ -174,10 +174,10 @@ export function EmailInboxTab({ emails, onEmailProcessed, onSelectEvidence }: Em
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
               <Zap className="w-4 h-4 text-amber-400" />
-              <h3 className="text-sm font-bold text-white uppercase tracking-wider">Bureau Clipping Interactive Demo</h3>
+              <h3 className="text-sm font-bold text-white uppercase tracking-wider">Bureau Clipping Attachment Processing</h3>
             </div>
             <span className="px-2.5 py-0.5 rounded text-[11px] font-bold uppercase tracking-wide bg-purple-500/20 text-purple-300 border border-purple-500/30">
-              DEMO READY
+              STANDBY
             </span>
           </div>
 

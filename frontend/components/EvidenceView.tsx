@@ -12,6 +12,8 @@ import {
   ExternalLink,
   Layers,
   ZoomIn,
+  ZoomOut,
+  RotateCw,
   Sparkles,
   Info,
   Maximize2,
@@ -32,18 +34,19 @@ export function EvidenceView({ articleOrAlertId, onBack, onNavigateToAlerts }: E
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<"side_by_side" | "translation" | "ocr">("side_by_side");
   const [imageError, setImageError] = useState<boolean>(false);
+  const [zoomLevel, setZoomLevel] = useState<number>(1.0);
 
   useEffect(() => {
     async function loadData() {
       setLoading(true);
       setError(null);
       setImageError(false);
+      setZoomLevel(1.0);
       try {
         const data = await fetchEvidence(articleOrAlertId);
         setEvidence(data);
       } catch (err: any) {
         try {
-          // Fallback to most recent evidence record to guarantee smooth navigation
           const fallbackData = await fetchEvidence("LATEST");
           setEvidence(fallbackData);
           setError(null);
@@ -96,8 +99,11 @@ export function EvidenceView({ articleOrAlertId, onBack, onNavigateToAlerts }: E
 
   // Construct absolute image URL pointing to FastAPI backend server
   const rawImageUrl = page_image_url ? (page_image_url.startsWith("http") ? page_image_url : `http://localhost:8000${page_image_url}`) : null;
-  const fallbackImageUrl = "http://localhost:8000/data/pages/dainik_jagran_p5.png";
-  const displayImageUrl = (!imageError && rawImageUrl) ? rawImageUrl : fallbackImageUrl;
+  const hasValidImage = !imageError && Boolean(rawImageUrl);
+
+  const handleZoomIn = () => setZoomLevel((prev) => Math.min(prev + 0.25, 2.5));
+  const handleZoomOut = () => setZoomLevel((prev) => Math.max(prev - 0.25, 0.75));
+  const handleResetZoom = () => setZoomLevel(1.0);
 
   return (
     <div className="space-y-6">
@@ -121,7 +127,7 @@ export function EvidenceView({ articleOrAlertId, onBack, onNavigateToAlerts }: E
         </div>
       </div>
 
-      {/* Header Banner: ARTICLE ART-001 details */}
+      {/* Header Banner */}
       <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-4">
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-slate-800 pb-4">
           <div className="space-y-1">
@@ -135,7 +141,7 @@ export function EvidenceView({ articleOrAlertId, onBack, onNavigateToAlerts }: E
               </span>
 
               <span className="text-xs text-slate-400 font-mono">
-                {document?.date || "27 August 2026"} • Page {page?.page_number || 1} • {article.language}
+                {document?.date || "21 September 2026"} • Page {page?.page_number || 1} • {article.language}
               </span>
             </div>
 
@@ -152,50 +158,8 @@ export function EvidenceView({ articleOrAlertId, onBack, onNavigateToAlerts }: E
           </div>
         </div>
 
-        {/* Visual Traceability Chain Stepper */}
-        <div className="bg-slate-950 p-4 rounded-xl border border-slate-800">
-          <div className="text-[11px] font-mono uppercase text-slate-400 mb-3 flex items-center gap-1.5 font-bold">
-            <Layers className="w-3.5 h-3.5 text-blue-400" />
-            VISUAL EVIDENCE TRACEABILITY CHAIN
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center text-xs font-mono">
-            <div className="p-2.5 rounded bg-slate-900 border border-slate-800">
-              <div className="text-[10px] text-slate-400">{isDigital ? "01. DIGITAL STREAM" : "01. ORIGINAL PAGE"}</div>
-              <div className="text-blue-400 font-bold text-[11px] truncate">{page?.page_id || document?.document_id || "DOC-001"}</div>
-            </div>
-
-            <div className="p-2.5 rounded bg-slate-900 border border-slate-800">
-              <div className="text-[10px] text-slate-400">02. OCR / STREAM</div>
-              <div className="text-indigo-400 font-bold text-[11px] truncate">{ocr?.ocr_id || "OCR-DIRECT"}</div>
-            </div>
-
-            <div className="p-2.5 rounded bg-slate-900 border border-slate-800">
-              <div className="text-[10px] text-slate-400">03. TRANSLATION</div>
-              <div className="text-purple-400 font-bold text-[11px] truncate">{translation?.translation_id || "TR-001"}</div>
-            </div>
-
-            <div className="p-2.5 rounded bg-slate-900 border border-slate-800">
-              <div className="text-[10px] text-slate-400">04. AI ANALYSIS</div>
-              <div className="text-amber-400 font-bold text-[11px] truncate">{analysis?.analysis_id || "ANL-001"}</div>
-            </div>
-
-            <div className="p-2.5 rounded bg-slate-900 border border-slate-800 col-span-2 sm:col-span-1">
-              <div className="text-[10px] text-slate-400">05. ALERT</div>
-              <div className="text-red-400 font-bold text-[11px] truncate">{alert?.alert_id || "ALT-001"}</div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* DOCUMENT INFORMATION CARD */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-lg">
-        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3 flex items-center gap-2">
-          <Info className="w-4 h-4 text-blue-400" />
-          DOCUMENT INFORMATION
-        </h3>
-
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4 bg-slate-950 p-4 rounded-xl border border-slate-800 text-xs">
+        {/* Metadata Summary Line */}
+        <div className="grid grid-cols-2 sm:grid-cols-6 gap-3 text-xs pt-1">
           <div>
             <div className="text-slate-500 font-mono">Publication:</div>
             <div className="font-bold text-white text-sm mt-0.5">{article.publication}</div>
@@ -206,11 +170,11 @@ export function EvidenceView({ articleOrAlertId, onBack, onNavigateToAlerts }: E
           </div>
           <div>
             <div className="text-slate-500 font-mono">Date:</div>
-            <div className="font-semibold text-slate-200 text-sm mt-0.5">{document?.date || "27 August 2026"}</div>
+            <div className="font-semibold text-slate-200 text-sm mt-0.5">{document?.date || "21 September 2026"}</div>
           </div>
           <div>
-            <div className="text-slate-500 font-mono">Page:</div>
-            <div className="font-bold text-blue-400 text-sm mt-0.5">{isDigital ? "Digital RSS" : (page?.page_number || 1)}</div>
+            <div className="text-slate-500 font-mono">Publisher Page:</div>
+            <div className="font-bold text-blue-400 text-sm mt-0.5">{isDigital ? "Digital RSS" : `Page ${page?.page_number || 1}`}</div>
           </div>
           <div>
             <div className="text-slate-500 font-mono">Document Type:</div>
@@ -234,25 +198,48 @@ export function EvidenceView({ articleOrAlertId, onBack, onNavigateToAlerts }: E
             <div className="flex items-center gap-2">
               <FileText className="w-5 h-5 text-blue-400" />
               <h3 className="font-bold text-white text-sm uppercase tracking-wider">
-                {isDigital ? "DIGITAL ARTICLE EVIDENCE" : "ORIGINAL NEWSPAPER PAGE"}
+                {isDigital ? "DIGITAL ARTICLE EVIDENCE" : `ACTUAL ORIGINAL EPAPER PAGE IMAGE (PAGE ${page?.page_number || 1})`}
               </h3>
             </div>
             
-            {!isDigital && displayImageUrl && (
-              <a
-                href={displayImageUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="px-3 py-1 bg-slate-800 hover:bg-slate-700 text-blue-400 rounded-lg text-xs font-semibold flex items-center gap-1 border border-slate-700 transition"
-              >
-                <Maximize2 className="w-3.5 h-3.5" />
-                OPEN FULL PAGE
-              </a>
+            {!isDigital && hasValidImage && (
+              <div className="flex items-center gap-1.5 bg-slate-950 p-1 rounded-lg border border-slate-800">
+                <button
+                  onClick={handleZoomOut}
+                  title="Zoom Out"
+                  className="p-1 hover:bg-slate-800 text-slate-300 hover:text-white rounded transition"
+                >
+                  <ZoomOut className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  onClick={handleResetZoom}
+                  title="Reset Zoom"
+                  className="px-2 py-0.5 text-[11px] font-mono text-slate-400 hover:text-white"
+                >
+                  {Math.round(zoomLevel * 100)}%
+                </button>
+                <button
+                  onClick={handleZoomIn}
+                  title="Zoom In"
+                  className="p-1 hover:bg-slate-800 text-slate-300 hover:text-white rounded transition"
+                >
+                  <ZoomIn className="w-3.5 h-3.5" />
+                </button>
+                <a
+                  href={rawImageUrl!}
+                  target="_blank"
+                  rel="noreferrer"
+                  title="Open Full Image in New Tab"
+                  className="p-1 hover:bg-slate-800 text-blue-400 hover:text-blue-300 rounded transition ml-1 border-l border-slate-800 pl-1.5"
+                >
+                  <Maximize2 className="w-3.5 h-3.5" />
+                </a>
+              </div>
             )}
           </div>
 
           {/* Source Panel Content */}
-          <div className="bg-slate-950 rounded-xl border border-slate-800 p-3 overflow-hidden flex flex-col items-center justify-center min-h-[400px] relative group">
+          <div className="bg-slate-950 rounded-xl border border-slate-800 p-3 overflow-auto flex flex-col items-center justify-center min-h-[440px] max-h-[640px] relative group">
             {isDigital ? (
               <div className="w-full h-full p-4 flex flex-col justify-between space-y-4 text-left">
                 <div className="space-y-3">
@@ -275,19 +262,35 @@ export function EvidenceView({ articleOrAlertId, onBack, onNavigateToAlerts }: E
                   <div>Timestamp: <span className="text-slate-300">{article.timestamp}</span></div>
                 </div>
               </div>
-            ) : (
-              <>
-                <img
-                  src={displayImageUrl}
-                  alt="Original Newspaper Page"
-                  onError={() => setImageError(true)}
-                  className="max-h-[480px] w-auto object-contain rounded shadow-lg transition-transform duration-200 group-hover:scale-[1.01]"
-                />
-
-                <div className="absolute top-4 left-4 bg-blue-500/20 text-blue-300 border border-blue-500/40 backdrop-blur-md px-2.5 py-1 rounded-md text-[11px] font-bold uppercase">
-                  {isClipping ? "Regional Bureau Email Attachment" : `ePaper Page Snapshot (Page ${page?.page_number || 1})`}
+            ) : hasValidImage ? (
+              <div className="w-full h-full flex flex-col items-center justify-center overflow-auto">
+                <div className="mb-2 text-[11px] font-mono text-slate-400 bg-slate-900/80 px-3 py-1 rounded border border-slate-800 flex items-center gap-2">
+                  <span className="font-bold text-white">{article.publication}</span>
+                  <span>•</span>
+                  <span>{document?.edition || "Goa Edition"}</span>
+                  <span>•</span>
+                  <span>{document?.date || "21 Sep 2026"}</span>
+                  <span>•</span>
+                  <span className="text-blue-400 font-bold">Page {page?.page_number || 1}</span>
                 </div>
-              </>
+
+                <div style={{ transform: `scale(${zoomLevel})`, transformOrigin: "top center", transition: "transform 0.15s ease-out" }}>
+                  <img
+                    src={rawImageUrl!}
+                    alt={`Actual Original ePaper Page ${page?.page_number || 1}`}
+                    onError={() => setImageError(true)}
+                    className="max-h-[540px] w-auto object-contain rounded shadow-2xl border border-slate-800"
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-col items-center justify-center py-16 text-center space-y-3">
+                <AlertTriangle className="w-8 h-8 text-amber-400" />
+                <span className="font-bold text-slate-300 text-sm">Original ePaper page unavailable</span>
+                <span className="text-xs text-slate-500 font-mono max-w-xs">
+                  No raw rendered page artifact found on disk for {article.publication} (Page {page?.page_number || 1}).
+                </span>
+              </div>
             )}
           </div>
 
@@ -428,12 +431,12 @@ export function EvidenceView({ articleOrAlertId, onBack, onNavigateToAlerts }: E
             </div>
           )}
 
-          {/* DEMO PROCESSING TIMELINE */}
+          {/* AUDIT LOG & PROCESSING TIMELINE */}
           <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 space-y-2">
             <div className="text-xs font-bold text-slate-300 flex items-center justify-between">
               <span className="flex items-center gap-1.5">
                 <Clock className="w-3.5 h-3.5 text-blue-400" />
-                DEMO PROCESSING TIMELINE
+                AUDIT LOG &amp; PROCESSING TIMELINE
               </span>
               <span className="text-[10px] font-mono text-slate-500">Automated Pipeline Log</span>
             </div>

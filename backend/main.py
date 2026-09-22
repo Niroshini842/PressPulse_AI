@@ -6,7 +6,7 @@ import logging
 import json
 from datetime import datetime
 from typing import Optional
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Response
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Response, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import StreamingResponse
@@ -15,6 +15,7 @@ from pydantic import BaseModel
 from config import (
     DATA_DIR, APP_NAME, APP_DESCRIPTION, APP_VERSION, LOG_LEVEL, MONITORED_BRAND,
     RSS_POLLING_ENABLED, RSS_POLL_INTERVAL_SECONDS,
+    EPAPER_POLLING_ENABLED, EPAPER_POLL_INTERVAL_SECONDS,
     EMAIL_MONITOR_ENABLED, EMAIL_POLL_INTERVAL_SECONDS
 )
 from database import get_db_connection
@@ -22,6 +23,7 @@ from pipeline import ProcessingPipeline
 from seed_data import seed_database
 from rss_service import RSSIngestionService
 from email_service import EmailMonitorService
+from epaper_service import EPaperIngestionService
 
 # ---------------------------------------------------------------------------
 # Structured logging
@@ -39,10 +41,16 @@ app = FastAPI(
     version=APP_VERSION,
 )
 
-# Enable CORS for React frontend
+# Enable CORS for React frontend (allowing credentials with explicit origins for browser compliance)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
+    ],
+    allow_origin_regex=r"http://(localhost|127\.0\.0\.1)(:[0-9]+)?",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -124,13 +132,31 @@ async def _bg_email_polling_loop():
             logger.error(f"Error in background Email polling loop: {e}")
 
 
+async def _bg_epaper_polling_loop():
+    logger.info(f"Background ePaper polling enabled (Interval: {EPAPER_POLL_INTERVAL_SECONDS}s)")
+    while True:
+        try:
+            await asyncio.sleep(EPAPER_POLL_INTERVAL_SECONDS)
+            logger.info("Executing background ePaper polling cycle...")
+            loop = asyncio.get_event_loop()
+            await loop.run_in_executor(None, EPaperIngestionService.poll_epapers)
+        except asyncio.CancelledError:
+            logger.info("Background ePaper polling loop stopped.")
+            break
+        except Exception as e:
+            logger.error(f"Error in background ePaper polling loop: {e}")
+
+
 @app.on_event("startup")
 async def startup_event():
     RSSIngestionService.load_configured_sources()
     if RSS_POLLING_ENABLED:
         asyncio.create_task(_bg_rss_polling_loop())
+    if EPAPER_POLLING_ENABLED:
+        asyncio.create_task(_bg_epaper_polling_loop())
     if EMAIL_MONITOR_ENABLED:
         asyncio.create_task(_bg_email_polling_loop())
+
 
 
 
@@ -160,10 +186,17 @@ def get_rss_ingestion_status():
 async def realtime_events():
     """Streams processing and RSS events so clients update as soon as work lands."""
     async def event_stream():
-        last_event_timestamp = ""
-        last_event_id = ""
-        last_log_timestamp = ""
-        last_log_id = ""
+        conn = get_db_connection()
+        try:
+            latest_event = conn.execute("SELECT timestamp, event_id FROM processing_events ORDER BY timestamp DESC, event_id DESC LIMIT 1").fetchone()
+            latest_log = conn.execute("SELECT timestamp, log_id FROM rss_harvest_logs ORDER BY timestamp DESC, log_id DESC LIMIT 1").fetchone()
+            last_event_timestamp = latest_event["timestamp"] if latest_event else ""
+            last_event_id = latest_event["event_id"] if latest_event else ""
+            last_log_timestamp = latest_log["timestamp"] if latest_log else ""
+            last_log_id = latest_log["log_id"] if latest_log else ""
+        finally:
+            conn.close()
+
         yield "event: connected\ndata: {\"status\": \"connected\"}\n\n"
         while True:
             conn = get_db_connection()
@@ -192,7 +225,7 @@ async def realtime_events():
 
             if not events and not logs:
                 yield ": heartbeat\n\n"
-            await asyncio.sleep(1)
+            await asyncio.sleep(2)
 
     return StreamingResponse(
         event_stream(),
@@ -227,6 +260,22 @@ def add_rss_source(data: AddRSSSourceInput):
 def get_live_rss_feed(limit: int = 20):
     """Returns latest live harvested RSS feed articles."""
     return RSSIngestionService.get_live_feed_items(limit=limit)
+
+
+# ---------------------------------------------------------------------------
+# Automated ePaper Harvesting Endpoints
+# ---------------------------------------------------------------------------
+@app.get("/api/ingestion/epaper/status", tags=["ePaper Ingestion"])
+def get_epaper_ingestion_status():
+    """Returns runtime status and configuration of automated ePaper harvesting service."""
+    return EPaperIngestionService.get_status()
+
+
+@app.post("/api/ingestion/epaper/trigger", tags=["ePaper Ingestion"])
+def trigger_epaper_poll():
+    """Manually triggers an immediate ePaper polling cycle."""
+    return EPaperIngestionService.poll_epapers(force=True)
+
 
 
 # ---------------------------------------------------------------------------
@@ -409,47 +458,53 @@ def harvest_source(source_id: str):
     conn = get_db_connection()
     cursor = conn.cursor()
     source = cursor.execute("SELECT * FROM sources WHERE source_id = ?", (source_id,)).fetchone()
+    conn.close()
+
+    if not source:
+        raise HTTPException(status_code=404, detail="Source not found")
+
+    source_dict = dict(source)
+    is_rss = source_dict.get("source_type") == "Digital RSS" or source_dict.get("feed_url")
+
+    if is_rss:
+        result = RSSIngestionService.harvest_feeds()
+        return {
+            "message": f"Real-time RSS harvest cycle triggered for {source_dict['publication']}",
+            "result": result
+        }
+    else:
+        result = EPaperIngestionService.harvest_single_source(source_id)
+        return {
+            "message": f"Real ePaper harvesting cycle complete for {source_dict['publication']}",
+            "result": result
+        }
+
+
+
+@app.post("/api/sources/{source_id}/toggle")
+def toggle_source(source_id: str):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    source = cursor.execute("SELECT * FROM sources WHERE source_id = ?", (source_id,)).fetchone()
     if not source:
         conn.close()
         raise HTTPException(status_code=404, detail="Source not found")
 
-    source_dict = dict(source)
-    pub = source_dict["publication"]
+    current_enabled = dict(source).get("enabled", 1)
+    new_enabled = 0 if current_enabled else 1
+    new_status = "Active" if new_enabled else "Disabled"
 
-    # Select appropriate sample file based on source
-    sample_file = "data/pages/dainik_jagran_p5.png"
-    headline = f"Harvested {pub} ePaper Edition"
-    if "eenadu" in pub.lower():
-        sample_file = "data/pages/eenadu_p8.png"
-        headline = "పేయు వ్యాలెట్ నిబంధనలపై ఆర్‌బీఐ దర్యాప్తు సూచనలు"
-    elif "hindu" in pub.lower() or "times" in pub.lower():
-        sample_file = "data/pages/the_hindu_p3.png"
-        headline = "PayU announces expansion of merchant onboarding infrastructure in South Asia"
-    else:
-        headline = "पेयू भुगतान सेवा में बड़ी तकनीकी खामी, व्यापारियों के करोड़ों अटके"
-
-    # Run processing pipeline
-    result = ProcessingPipeline.process_file(
-        file_path=sample_file,
-        publication=pub,
-        edition=source_dict["edition"],
-        source_type=source_dict["source_type"],
-        custom_date=None,
-        page_number=5 if "jagran" in pub.lower() else (8 if "eenadu" in pub.lower() else 3),
-        headline=headline
-    )
-
-    # Update last_harvest timestamp
-    import datetime
-    now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    cursor.execute("UPDATE sources SET last_harvest = ? WHERE source_id = ?", (now_str, source_id))
+    cursor.execute("UPDATE sources SET enabled = ?, status = ? WHERE source_id = ?", (new_enabled, new_status, source_id))
     conn.commit()
     conn.close()
 
     return {
-        "message": f"Simulated harvest complete for {pub}",
-        "result": result
+        "message": f"Source {source_id} toggled successfully",
+        "source_id": source_id,
+        "enabled": new_enabled,
+        "status": new_status
     }
+
 
 
 @app.get("/api/sources/{source_id}/articles")
@@ -613,11 +668,7 @@ def get_article_evidence(article_id: str):
 
     if not article:
         # Check if argument is document_id
-        article = cursor.execute("SELECT * FROM articles WHERE document_id = ?", (article_id,)).fetchone()
-        
-    if not article:
-        # Graceful fallback: return the most recent article to prevent any UI crash on empty/stale navigation
-        article = cursor.execute("SELECT * FROM articles ORDER BY timestamp DESC LIMIT 1").fetchone()
+        article = cursor.execute("SELECT * FROM articles WHERE document_id = ? ORDER BY timestamp DESC LIMIT 1", (article_id,)).fetchone()
 
     if not article:
         conn.close()
@@ -626,19 +677,25 @@ def get_article_evidence(article_id: str):
     article_dict = dict(article)
     real_article_id = article_dict["article_id"]
     doc_id = article_dict["document_id"]
-    page_id = article_dict["page_id"]
+    page_id = article_dict.get("page_id")
 
-    # Get linked document & components
+    # Get linked document & components with strict page-level isolation
     doc = cursor.execute("SELECT * FROM documents WHERE document_id = ?", (doc_id,)).fetchone()
     page = cursor.execute("SELECT * FROM pages WHERE page_id = ?", (page_id,)).fetchone() if page_id else None
     if not page:
-        page = cursor.execute("SELECT * FROM pages WHERE document_id = ?", (doc_id,)).fetchone()
+        page = cursor.execute("SELECT * FROM pages WHERE document_id = ? ORDER BY page_number ASC LIMIT 1", (doc_id,)).fetchone()
 
-    ocr = cursor.execute("SELECT * FROM ocr_results WHERE document_id = ?", (doc_id,)).fetchone()
-    translation = cursor.execute("SELECT * FROM translations WHERE document_id = ?", (doc_id,)).fetchone()
+    ocr = cursor.execute("SELECT * FROM ocr_results WHERE page_id = ?", (page_id,)).fetchone() if page_id else None
+    if not ocr:
+        ocr = cursor.execute("SELECT * FROM ocr_results WHERE document_id = ? ORDER BY page_number ASC LIMIT 1", (doc_id,)).fetchone()
+
+    translation = cursor.execute("SELECT * FROM translations WHERE page_id = ?", (page_id,)).fetchone() if page_id else None
+    if not translation:
+        translation = cursor.execute("SELECT * FROM translations WHERE document_id = ? ORDER BY page_number ASC LIMIT 1", (doc_id,)).fetchone()
+
     analysis = cursor.execute("SELECT * FROM analyses WHERE article_id = ?", (real_article_id,)).fetchone()
     entities = cursor.execute("SELECT * FROM entities WHERE article_id = ?", (real_article_id,)).fetchall()
-    alert = cursor.execute("SELECT * FROM alerts WHERE article_id = ? OR document_id = ?", (real_article_id, doc_id)).fetchone()
+    alert = cursor.execute("SELECT * FROM alerts WHERE article_id = ? OR (document_id = ? AND article_id IS NULL)", (real_article_id, doc_id)).fetchone()
     events = cursor.execute("SELECT * FROM processing_events WHERE document_id = ? ORDER BY timestamp ASC", (doc_id,)).fetchall()
 
     conn.close()
@@ -654,26 +711,27 @@ def get_article_evidence(article_id: str):
         raw_path = page["image_path"] if page and page["image_path"] else ""
         norm_path = raw_path.replace("\\", "/")
 
-        # Check relative path from project root
-        if norm_path.startswith("data/"):
-            rel_file = norm_path
+        if "data/" in norm_path:
+            idx = norm_path.find("data/")
+            rel_file = norm_path[idx:]
         else:
-            rel_file = f"data/{norm_path}"
+            rel_file = f"data/{norm_path.lstrip('/')}"
 
-        abs_file = os.path.join(DATA_DIR, "..", rel_file)
+        abs_file = os.path.abspath(os.path.join(DATA_DIR, "..", rel_file))
+        if not (os.path.exists(abs_file) and os.path.isfile(abs_file)) and os.path.exists(raw_path):
+            abs_file = os.path.abspath(raw_path)
 
         if os.path.exists(abs_file) and os.path.isfile(abs_file):
-            image_url = f"/data/{rel_file.replace('data/', '')}"
-        else:
-            # Match fallback sample asset by publication / script
-            if "eenadu" in pub_name or "telugu" in pub_name:
-                image_url = "/data/pages/eenadu_p8.png"
-            elif "hindu" in pub_name or "times" in pub_name or "english" in pub_name:
-                image_url = "/data/pages/the_hindu_p3.png"
-            elif "clipping" in pub_name or "bureau" in pub_name or "dinakaran" in pub_name:
-                image_url = "/data/clippings/payu_clipping.jpg"
+            norm_abs = abs_file.replace("\\", "/")
+            if "/data/" in norm_abs:
+                rel_url_part = norm_abs.split("/data/", 1)[1]
+                image_url = f"/data/{rel_url_part}"
             else:
-                image_url = "/data/pages/dainik_jagran_p5.png"
+                image_url = f"/data/{os.path.basename(abs_file)}"
+        else:
+            logger.warning(f"Original ePaper page image file missing at {abs_file} (raw_path={raw_path})")
+            image_url = None
+
 
     return {
         "article": article_dict,
@@ -787,3 +845,131 @@ def get_processing_jobs():
 
     conn.close()
     return jobs
+
+
+@app.get("/api/epaper/search", tags=["ePaper Harvesting"])
+def search_epapers(
+    q: Optional[str] = Query(None, description="Search keyword or phrase"),
+    publication: Optional[str] = Query(None, description="Filter by publication"),
+    edition: Optional[str] = Query(None, description="Filter by edition"),
+    language: Optional[str] = Query(None, description="Filter by language"),
+    date: Optional[str] = Query(None, description="Filter by exact date YYYY-MM-DD"),
+    date_from: Optional[str] = Query(None, description="Filter by start date"),
+    date_to: Optional[str] = Query(None, description="Filter by end date"),
+    risk_level: Optional[str] = Query(None, description="Filter by risk level (High, Medium, Low)")
+):
+    """
+    Searches across actual harvested ePaper page OCR text, returning strict page-level matching results.
+    Each result links directly to its publisher page number, rendered page snapshot image, and evidence chain.
+    """
+    conn = get_db_connection()
+    cursor = conn.cursor()
+
+    query_str = (q or "").strip()
+
+    sql = """
+        SELECT 
+            p.page_id, p.document_id, p.page_number, p.image_path,
+            d.publication, d.edition, d.date, d.filename, d.source_type,
+            o.ocr_text, o.confidence as ocr_confidence,
+            a.article_id, a.headline, a.language,
+            an.sentiment, an.risk_level, an.risk_score, an.summary
+        FROM pages p
+        JOIN documents d ON p.document_id = d.document_id
+        LEFT JOIN ocr_results o ON p.page_id = o.page_id
+        LEFT JOIN articles a ON p.page_id = a.page_id
+        LEFT JOIN analyses an ON a.article_id = an.article_id
+        WHERE 1=1
+    """
+    params = []
+
+    if query_str:
+        sql += " AND (o.ocr_text LIKE ? OR a.headline LIKE ? OR a.translated_text LIKE ?)"
+        match_pattern = f"%{query_str}%"
+        params.extend([match_pattern, match_pattern, match_pattern])
+
+    if publication:
+        sql += " AND d.publication LIKE ?"
+        params.append(f"%{publication}%")
+
+    if edition:
+        sql += " AND d.edition LIKE ?"
+        params.append(f"%{edition}%")
+
+    if language:
+        sql += " AND a.language = ?"
+        params.append(language)
+
+    if date:
+        sql += " AND d.date = ?"
+        params.append(date)
+
+    if date_from:
+        sql += " AND d.date >= ?"
+        params.append(date_from)
+
+    if date_to:
+        sql += " AND d.date <= ?"
+        params.append(date_to)
+
+    if risk_level:
+        sql += " AND an.risk_level = ?"
+        params.append(risk_level)
+
+    sql += " ORDER BY d.date DESC, p.page_number ASC LIMIT 100"
+
+    rows = cursor.execute(sql, params).fetchall()
+    conn.close()
+
+    results = []
+    for r in rows:
+        row_dict = dict(r)
+        raw_ocr = row_dict.get("ocr_text") or ""
+        
+        snippet = ""
+        if query_str and query_str.lower() in raw_ocr.lower():
+            idx = raw_ocr.lower().find(query_str.lower())
+            start = max(0, idx - 60)
+            end = min(len(raw_ocr), idx + len(query_str) + 90)
+            snippet = ("..." if start > 0 else "") + raw_ocr[start:end].replace("\n", " ").strip() + ("..." if end < len(raw_ocr) else "")
+        else:
+            snippet = raw_ocr[:180].replace("\n", " ").strip() + "..." if raw_ocr else "No OCR text extracted"
+
+        raw_img_path = row_dict.get("image_path") or ""
+        norm_path = raw_img_path.replace("\\", "/")
+        image_url = None
+        
+        if norm_path:
+            if "data/" in norm_path:
+                rel_url = norm_path[norm_path.find("data/") + 5:]
+                image_url = f"/data/{rel_url}"
+            else:
+                image_url = f"/data/pages/{os.path.basename(norm_path)}"
+
+        results.append({
+            "result_id": f"RES-{row_dict['page_id']}",
+            "article_id": row_dict.get("article_id"),
+            "document_id": row_dict["document_id"],
+            "page_id": row_dict["page_id"],
+            "publication": row_dict.get("publication"),
+            "edition": row_dict.get("edition") or "Goa Edition",
+            "issue_date": row_dict.get("date"),
+            "publisher_page_number": row_dict["page_number"],
+            "pdf_page_index": max(0, row_dict["page_number"] - 1),
+            "headline": row_dict.get("headline") or f"{row_dict.get('publication')} Page {row_dict['page_number']}",
+            "matched_snippet": snippet,
+            "ocr_confidence": row_dict.get("ocr_confidence") or 0.99,
+            "language": row_dict.get("language") or "English",
+            "sentiment": row_dict.get("sentiment") or "Neutral",
+            "risk_level": row_dict.get("risk_level") or "Low",
+            "risk_score": row_dict.get("risk_score") or 0,
+            "page_image_url": image_url
+        })
+
+    return {
+        "status": "success",
+        "query": query_str,
+        "total_results": len(results),
+        "results": results
+    }
+

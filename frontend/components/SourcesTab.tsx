@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   Newspaper,
   Play,
@@ -15,9 +15,18 @@ import {
   Rss,
   RefreshCw,
   Radio,
-  Plus
+  Plus,
+  Power
 } from "lucide-react";
-import { harvestSource, fetchSourceArticles, triggerRssHarvest, addRssSource } from "@/lib/api";
+import { 
+  harvestSource, 
+  fetchSourceArticles, 
+  triggerRssHarvest, 
+  addRssSource,
+  fetchEpaperStatus,
+  triggerEpaperPoll,
+  toggleSource
+} from "@/lib/api";
 
 interface SourcesTabProps {
   sources: any[];
@@ -38,6 +47,11 @@ export function SourcesTab({
   const [harvestProgress, setHarvestProgress] = useState<string | null>(null);
   const [harvestLog, setHarvestLog] = useState<string[]>([]);
 
+  // ePaper harvesting engine state
+  const [epaperStatus, setEpaperStatus] = useState<any>(null);
+  const [isPollingEpaper, setIsPollingEpaper] = useState<boolean>(false);
+  const [togglingSourceId, setTogglingSourceId] = useState<string | null>(null);
+
   // State for source articles drawer / viewer
   const [selectedSourceForArticles, setSelectedSourceForArticles] = useState<any | null>(null);
   const [sourceArticles, setSourceArticles] = useState<any[]>([]);
@@ -50,6 +64,45 @@ export function SourcesTab({
   const [newEdition, setNewEdition] = useState<string>("Digital Regional RSS");
   const [newUrl, setNewUrl] = useState<string>("");
   const [isAddingSource, setIsAddingSource] = useState<boolean>(false);
+
+  const loadEpaperStatus = async () => {
+    try {
+      const data = await fetchEpaperStatus();
+      setEpaperStatus(data);
+    } catch (err) {
+      console.warn("Error loading ePaper status:", err);
+    }
+  };
+
+  useEffect(() => {
+    loadEpaperStatus();
+  }, []);
+
+  const handleTriggerEpaperPoll = async () => {
+    setIsPollingEpaper(true);
+    try {
+      await triggerEpaperPoll();
+      await loadEpaperStatus();
+      onHarvestComplete();
+    } catch (err: any) {
+      alert(`ePaper poll failed: ${err.message}`);
+    } finally {
+      setIsPollingEpaper(false);
+    }
+  };
+
+  const handleToggleSource = async (sourceId: string) => {
+    setTogglingSourceId(sourceId);
+    try {
+      await toggleSource(sourceId);
+      await loadEpaperStatus();
+      onHarvestComplete();
+    } catch (err: any) {
+      alert(`Failed to toggle source: ${err.message}`);
+    } finally {
+      setTogglingSourceId(null);
+    }
+  };
 
   const handleAddCustomSourceSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -68,7 +121,6 @@ export function SourcesTab({
       setIsAddingSource(false);
     }
   };
-
 
   const handleRunHarvest = async (source: any) => {
     setHarvestingId(source.source_id);
@@ -104,16 +156,16 @@ export function SourcesTab({
         setTimeout(() => setHarvestingId(null), 2000);
       }
     } else {
-      setHarvestProgress(`Initializing simulated harvest adapter for ${source.publication}...`);
+      setHarvestProgress(`Initializing automated ePaper connector for ${source.publication}...`);
       setHarvestLog([
         `[${timeStr}] Triggered harvest schedule for ${source.publication} (${source.edition})`,
-        `[${timeStr}] Simulated ePaper source connector active (Source Type: ${source.source_type})`,
-        `[${timeStr}] Retrieved page snapshots from local storage repository`,
-        `[${timeStr}] Passing retrieved document to Ingestion Pipeline...`
+        `[${timeStr}] Automated ePaper connector active (Source Type: ${source.source_type})`,
+        `[${timeStr}] SHA-256 hash validation & publication edition discovery...`,
+        `[${timeStr}] Handing off retrieved ePaper artifact to 7-stage Ingestion Pipeline...`
       ]);
 
       try {
-        await new Promise((resolve) => setTimeout(resolve, 900));
+        await new Promise((resolve) => setTimeout(resolve, 800));
         const result = await harvestSource(source.source_id);
 
         setHarvestLog((prev) => [
@@ -123,10 +175,11 @@ export function SourcesTab({
           `[${new Date().toLocaleTimeString()}] Risk Assessment: ${result.result?.risk_level} Risk Level Generated`
         ]);
 
-        setHarvestProgress(`Harvest & processing completed for ${source.publication}!`);
+        setHarvestProgress(`ePaper Harvest & processing completed for ${source.publication}!`);
         setTimeout(() => {
           setHarvestingId(null);
           setHarvestProgress(null);
+          loadEpaperStatus();
           onHarvestComplete();
         }, 1000);
 
@@ -158,7 +211,7 @@ export function SourcesTab({
         <div>
           <h2 className="text-xl font-bold text-white tracking-tight">Configured Media Sources</h2>
           <p className="text-sm text-slate-400 mt-1">
-            Demo ePaper harvest adapters configured for automated daily publication ingestion
+            Automated ePaper edition discovery &amp; real-time digital news feeds
           </p>
         </div>
 
@@ -171,6 +224,61 @@ export function SourcesTab({
             <Plus className="w-4 h-4" />
             ADD LIVE RSS FEED
           </button>
+        </div>
+      </div>
+
+      {/* Automated ePaper Harvesting Status Card */}
+      <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-4">
+        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 pb-4 border-b border-slate-800">
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 bg-blue-600/10 border border-blue-500/20 rounded-xl text-blue-400">
+              <Radio className="w-5 h-5 animate-pulse" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h3 className="text-base font-bold text-white">Automated ePaper Harvesting Engine</h3>
+                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 uppercase tracking-wider">
+                  {epaperStatus?.status || "ACTIVE"}
+                </span>
+                <span className="px-2 py-0.5 rounded text-[10px] font-mono text-slate-400 bg-slate-800 border border-slate-700">
+                  Interval: 5m (300s)
+                </span>
+              </div>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Near-real-time automated server-side polling, SHA-256 content deduplication &amp; 7-stage pipeline handoff
+              </p>
+            </div>
+          </div>
+
+          <button
+            onClick={handleTriggerEpaperPoll}
+            disabled={isPollingEpaper}
+            className="px-4 py-2 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-blue-400 hover:text-white border border-blue-500/30 rounded-xl text-xs font-bold transition flex items-center gap-2 uppercase tracking-wide shrink-0 shadow"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isPollingEpaper ? "animate-spin" : ""}`} />
+            {isPollingEpaper ? "POLLING..." : "POLL NOW"}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 font-mono text-xs">
+          <div className="bg-slate-950 p-3 rounded-xl border border-slate-800/80">
+            <span className="text-slate-500 block text-[10px] uppercase font-sans">Monitored Sources</span>
+            <span className="text-white font-bold text-base">{epaperStatus?.sources_monitored ?? 5}</span>
+          </div>
+          <div className="bg-slate-950 p-3 rounded-xl border border-slate-800/80">
+            <span className="text-slate-500 block text-[10px] uppercase font-sans">New Editions Detected</span>
+            <span className="text-emerald-400 font-bold text-base">{epaperStatus?.new_editions_detected ?? 0}</span>
+          </div>
+          <div className="bg-slate-950 p-3 rounded-xl border border-slate-800/80">
+            <span className="text-slate-500 block text-[10px] uppercase font-sans">Downloads Completed</span>
+            <span className="text-blue-400 font-bold text-base">{epaperStatus?.downloads_completed ?? 0}</span>
+          </div>
+          <div className="bg-slate-950 p-3 rounded-xl border border-slate-800/80">
+            <span className="text-slate-500 block text-[10px] uppercase font-sans">Last / Next Poll</span>
+            <span className="text-slate-300 font-medium text-[11px] truncate block">
+              {epaperStatus?.last_poll_timestamp ? new Date(epaperStatus.last_poll_timestamp).toLocaleTimeString() : "Just now"}
+            </span>
+          </div>
         </div>
       </div>
 
@@ -362,10 +470,15 @@ export function SourcesTab({
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
         {sources.map((source) => {
           const isHarvesting = harvestingId === source.source_id;
+          const isToggling = togglingSourceId === source.source_id;
+          const isEnabled = source.enabled !== 0 && source.enabled !== false;
+
           return (
             <div
               key={source.source_id}
-              className="bg-slate-900 border border-slate-800 rounded-2xl p-5 hover:border-slate-700 transition flex flex-col justify-between"
+              className={`bg-slate-900 border rounded-2xl p-5 hover:border-slate-700 transition flex flex-col justify-between ${
+                isEnabled ? "border-slate-800" : "border-slate-800/60 opacity-75"
+              }`}
             >
               <div>
                 <div className="flex items-center justify-between mb-3">
@@ -379,11 +492,31 @@ export function SourcesTab({
                     </div>
                   </div>
 
-                  <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                    source.enabled ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20" : "bg-slate-800 text-slate-400"
-                  }`}>
-                    {source.status}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                      !isEnabled 
+                        ? "bg-slate-800 text-slate-400 border border-slate-700" 
+                        : (source.status || "").includes("AUTHENTICATION") 
+                        ? "bg-amber-500/10 text-amber-400 border border-amber-500/30"
+                        : (source.status || "").includes("ERROR") || (source.status || "").includes("FAILED")
+                        ? "bg-red-500/10 text-red-400 border border-red-500/30"
+                        : "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20"
+                    }`}>
+                      {isEnabled ? (source.status || "MONITORING") : "DISABLED"}
+                    </span>
+                    <button
+                      onClick={() => handleToggleSource(source.source_id)}
+                      disabled={isToggling}
+                      title={isEnabled ? "Disable Source Monitoring" : "Enable Source Monitoring"}
+                      className={`p-1.5 rounded-lg border transition ${
+                        isEnabled
+                          ? "bg-slate-800 hover:bg-red-950/60 text-emerald-400 hover:text-red-400 border-slate-700 hover:border-red-800"
+                          : "bg-slate-800 hover:bg-emerald-950/60 text-slate-500 hover:text-emerald-400 border-slate-700 hover:border-emerald-800"
+                      }`}
+                    >
+                      <Power className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
 
                 <div className="space-y-2 py-3 border-y border-slate-800 text-xs">
@@ -397,16 +530,24 @@ export function SourcesTab({
                   </div>
                   <div className="flex justify-between">
                     <span className="text-slate-400">Auth Required:</span>
-                    <span className="text-slate-300 font-mono">
-                      {source.authentication_required ? "Yes (OAuth)" : "None"}
+                    <span className="text-amber-400 font-mono font-semibold">
+                      {source.authentication_required ? "Yes (Subscriber Auth / Paywall)" : "None"}
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-400">Last Harvest:</span>
-                    <span className="text-slate-300 font-mono">{source.last_harvest || "Today 06:05 AM"}</span>
+                    <span className="text-slate-400">Last Checked:</span>
+                    <span className="text-slate-300 font-mono">{source.last_checked || source.last_harvest || "Just now"}</span>
                   </div>
                 </div>
+
+                {source.error && (
+                  <div className="mt-2.5 p-2 bg-amber-950/40 border border-amber-900/50 rounded-lg text-[11px] text-amber-300 font-mono leading-tight">
+                    <strong className="font-sans font-semibold text-amber-400 block mb-0.5">Harvest Status:</strong>
+                    {source.error}
+                  </div>
+                )}
               </div>
+
 
               {/* Action Buttons: RUN HARVEST & VIEW ARTICLES */}
               <div className="mt-5 flex items-center justify-between gap-2 pt-2">

@@ -69,7 +69,26 @@ def test_api():
         assert res.status_code == 200
         print(f"[OK] POST /api/email/{eml_id}/process -> Attachment processed through AI pipeline!")
 
+    # 11. ePaper Ingestion Status
+    res = requests.get(f"{BASE_URL}/ingestion/epaper/status")
+    assert res.status_code == 200
+    epaper_st = res.json()
+    print(f"[OK] GET /api/ingestion/epaper/status -> Monitored: {epaper_st['sources_monitored']}, Status: {epaper_st['status']}")
+
+    # 12. ePaper Harvest Trigger
+    res = requests.post(f"{BASE_URL}/ingestion/epaper/trigger")
+    assert res.status_code == 200
+    print(f"[OK] POST /api/ingestion/epaper/trigger -> {res.json()['status']}")
+
+    # 13. Toggle Source
+    res = requests.post(f"{BASE_URL}/sources/{src_id}/toggle")
+    assert res.status_code == 200
+    print(f"[OK] POST /api/sources/{src_id}/toggle -> Enabled: {res.json()['enabled']}")
+    # Toggle back to original state
+    requests.post(f"{BASE_URL}/sources/{src_id}/toggle")
+
     print("\nALL API ENDPOINTS TESTED AND VERIFIED SUCCESSFULLY!")
 
 if __name__ == "__main__":
+
     test_api()

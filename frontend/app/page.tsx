@@ -8,6 +8,7 @@ import { ProcessingTab } from "@/components/ProcessingTab";
 import { EmailInboxTab } from "@/components/EmailInboxTab";
 import { AlertsTab } from "@/components/AlertsTab";
 import { EvidenceView } from "@/components/EvidenceView";
+import { EPaperSearchView } from "@/components/EPaperSearchView";
 import { 
   fetchSummary, 
   fetchSources, 
@@ -71,19 +72,26 @@ export default function Home() {
     loadRssData();
 
     const events = new EventSource(getRealtimeEventsUrl());
+
+    let refreshTimeout: NodeJS.Timeout | null = null;
     const refreshFromEvent = () => {
-      loadAllData();
-      loadRssData();
+      if (refreshTimeout) clearTimeout(refreshTimeout);
+      refreshTimeout = setTimeout(() => {
+        loadAllData();
+        loadRssData();
+      }, 500);
     };
+
     events.onopen = () => setRealtimeConnected(true);
     events.onerror = () => setRealtimeConnected(false);
     events.addEventListener("processing", refreshFromEvent);
     events.addEventListener("rss", refreshFromEvent);
 
-    const mainInterval = setInterval(loadAllData, 10000); // Periodic 10s sync
+    const mainInterval = setInterval(loadAllData, 15000); // Periodic 15s sync
     const rssInterval = setInterval(loadRssData, 30000);  // Lightweight 30s RSS status polling
 
     return () => {
+      if (refreshTimeout) clearTimeout(refreshTimeout);
       clearInterval(mainInterval);
       clearInterval(rssInterval);
       events.close();
@@ -150,6 +158,12 @@ export default function Home() {
             onHarvestComplete={loadAllData}
             onRefreshRss={loadRssData}
             onSelectEvidence={handleSelectEvidence}
+          />
+        )}
+
+        {activeTab === "epaper-search" && (
+          <EPaperSearchView 
+            onSelectArticle={handleSelectEvidence}
           />
         )}
 

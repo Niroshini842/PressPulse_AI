@@ -10,7 +10,8 @@ import {
   ShieldCheck,
   Radio,
   RotateCcw,
-  CheckCircle2
+  CheckCircle2,
+  Search
 } from "lucide-react";
 import { resetDemo } from "@/lib/api";
 
@@ -33,7 +34,7 @@ export function Navbar({ activeTab, setActiveTab, activeAlertsCount = 0, onReset
       if (onResetDemo) onResetDemo();
       setTimeout(() => setResetSuccess(false), 2500);
     } catch (err: any) {
-      alert(`Error resetting demo: ${err.message}`);
+      alert(`Error resetting system data: ${err.message}`);
     } finally {
       setIsResetting(false);
     }
@@ -42,6 +43,7 @@ export function Navbar({ activeTab, setActiveTab, activeAlertsCount = 0, onReset
   const navItems = [
     { id: "overview", label: "Overview", icon: LayoutDashboard },
     { id: "sources", label: "Media Sources", icon: Newspaper },
+    { id: "epaper-search", label: "ePaper Search", icon: Search },
     { id: "processing", label: "Processing", icon: Cpu },
     { id: "email", label: "Email Clippings", icon: Mail },
     { id: "alerts", label: "Alerts", icon: AlertTriangle, badge: activeAlertsCount },
@@ -106,7 +108,7 @@ export function Navbar({ activeTab, setActiveTab, activeAlertsCount = 0, onReset
                   ? "bg-emerald-950 text-emerald-300 border-emerald-700"
                   : "bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border-slate-700"
               }`}
-              title="Reset database back to clean initial demo state"
+              title="Reset database back to clean initial state"
             >
               {resetSuccess ? (
                 <>
@@ -116,7 +118,7 @@ export function Navbar({ activeTab, setActiveTab, activeAlertsCount = 0, onReset
               ) : (
                 <>
                   <RotateCcw className={`w-3.5 h-3.5 shrink-0 ${isResetting ? "animate-spin text-amber-400" : "text-slate-400"}`} />
-                  <span>{isResetting ? "Resetting..." : "RESET DEMO STATE"}</span>
+                  <span>{isResetting ? "Resetting..." : "RESET SYSTEM DATA"}</span>
                 </>
               )}
             </button>

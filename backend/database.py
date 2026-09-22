@@ -29,6 +29,22 @@ def init_db():
     );
     """)
 
+    # Ensure sources table has extended metadata columns
+    existing_cols = [r["name"] for r in cursor.execute("PRAGMA table_info(sources)").fetchall()]
+    new_cols = {
+        "source_url": "TEXT",
+        "last_checked": "TEXT",
+        "last_successful_harvest": "TEXT",
+        "last_issue_date": "TEXT",
+        "last_artifact": "TEXT",
+        "last_artifact_hash": "TEXT",
+        "error": "TEXT"
+    }
+    for col_name, col_type in new_cols.items():
+        if col_name not in existing_cols:
+            cursor.execute(f"ALTER TABLE sources ADD COLUMN {col_name} {col_type}")
+
+
     # 2. Documents table
     cursor.execute("""
     CREATE TABLE IF NOT EXISTS documents (

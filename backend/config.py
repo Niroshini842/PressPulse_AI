@@ -70,6 +70,12 @@ RSS_POLL_INTERVAL_SECONDS: int = int(_get("RSS_POLL_INTERVAL_SECONDS", "300"))
 RSS_CONFIG_FILE: str = _get("RSS_CONFIG_FILE", str(_backend_dir / "rss_sources.json"))
 
 # ---------------------------------------------------------------------------
+# ePaper Automated Ingestion & Polling Configuration
+# ---------------------------------------------------------------------------
+EPAPER_POLLING_ENABLED: bool = _get("EPAPER_POLLING_ENABLED", "true").lower() in ("true", "1", "yes")
+EPAPER_POLL_INTERVAL_SECONDS: int = int(_get("EPAPER_POLL_INTERVAL_SECONDS", "300"))
+
+# ---------------------------------------------------------------------------
 # Email Bureau Monitoring Configuration
 # ---------------------------------------------------------------------------
 EMAIL_MONITOR_ENABLED: bool = _get("EMAIL_MONITOR_ENABLED", "false").lower() in ("true", "1", "yes")
